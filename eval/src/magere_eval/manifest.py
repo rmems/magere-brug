@@ -187,6 +187,7 @@ def _parse_raw(content: str, path: Path | None = None) -> Any:
 
 _HANDOFF_SCHEMA = "magere-brug/quantization-eval-handoff/1"
 _LEGACY_HANDOFF_SCHEMA = "magere-brug/combine-for-ai-handoff/1"
+_MAGERE_GOZ1_VERSION = 1
 
 
 class _Handoff(BaseModel):
@@ -267,17 +268,26 @@ def load_manifest(path: Path) -> ModelManifest:
     """Load a legacy eval manifest, native artifact manifest, or recipe handoff."""
     path = path.resolve()
     raw = _read_document(path)
-    if isinstance(raw, dict) and "schema" in raw:
+    if isinstance(raw, dict) and "schema" in raw and "model_name" not in raw:
         if raw["schema"] not in (_HANDOFF_SCHEMA, _LEGACY_HANDOFF_SCHEMA):
             raise ValueError(f"unsupported Magere-Brug handoff schema: {raw['schema']!r}")
         handoff = _Handoff.model_validate(raw)
-        emitted_path = path.parent / handoff.emitted_manifest
+        emitted_path = path.parent.parent / "manifests" / path.name
+        declared = (path.parent / handoff.emitted_manifest).resolve()
+        if (
+            path.parent.name != "handoff"
+            or emitted_path.resolve() != emitted_path
+            or not emitted_path.is_file()
+            or not declared.is_file()
+            or not emitted_path.samefile(declared)
+        ):
+            raise ValueError("handoff must reference its sibling copy in the manifests directory")
         native = _NativeManifest.model_validate(_read_document(emitted_path))
         if (native.metadata.manifest_id, native.model.slug) != (handoff.manifest_ref, handoff.model_slug):
             raise ValueError("handoff identity does not match the emitted manifest")
         source_path = path.parent / handoff.source_manifest if handoff.source_manifest else emitted_path
         return native.to_eval_manifest(source_path.parent)
-    if isinstance(raw, dict) and "metadata" in raw:
+    if isinstance(raw, dict) and "metadata" in raw and "model_name" not in raw:
         return _NativeManifest.model_validate(raw).to_eval_manifest(path.parent)
     return ModelManifest.model_validate(raw)
 
@@ -415,7 +425,7 @@ def sniff_magere_goz1_header(path: Path) -> Goz1HeaderInfo:
     if len(data) != header_format.size:
         return _goz1_header_fail(path_s, error="native GOZ1 header is truncated", file_size=file_size)
     magic, version, count, table_offset = header_format.unpack(data)
-    if magic != b"GOZ1" or version != 1:
+    if magic != b"GOZ1" or version != _MAGERE_GOZ1_VERSION:
         return _goz1_header_fail(path_s, error="invalid native GOZ1 magic or version", file_size=file_size)
     if table_offset != header_format.size or file_size < table_offset + count * minimum_entry_size:
         return _goz1_header_fail(

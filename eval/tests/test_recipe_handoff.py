@@ -42,9 +42,11 @@ def _native_manifest(source: str) -> dict:
 
 
 def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
-    manifest_path = tmp_path / "native.json"
+    (tmp_path / "manifests").mkdir()
+    (tmp_path / "handoff").mkdir()
+    manifest_path = tmp_path / "manifests" / "toy-v1.json"
     _write_json(manifest_path, _native_manifest(str(tmp_path / "model.gguf")))
-    handoff_path = tmp_path / "handoff.json"
+    handoff_path = tmp_path / "handoff" / "toy-v1.json"
     handoff = {
         "schema": "magere-brug/combine-for-ai-handoff/1",
         "manifest_ref": "toy-v1",
@@ -56,6 +58,10 @@ def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
 
     _write_json(handoff_path, {**handoff, "manifest_ref": "other"})
     with pytest.raises(ValueError, match="identity does not match"):
+        load_manifest(handoff_path)
+
+    _write_json(handoff_path, {**handoff, "emitted_manifest": str(tmp_path / "unrelated.json")})
+    with pytest.raises(ValueError, match="sibling copy"):
         load_manifest(handoff_path)
 
     _write_json(handoff_path, {**handoff, "schema": "magere-brug/quantization-eval-handoff/2"})

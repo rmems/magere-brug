@@ -13,6 +13,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from benchmarks.reporting import write_csv
 from magere_eval.jsonio import ensure_dir, write_json
+from magere_eval.markdown import markdown_text as _cell
 from magere_eval.report_evidence import RenderingModel, load_report_evidence, read_json
 
 
@@ -53,21 +54,6 @@ _TABLE_HEADER = (
     "(denominator policy in definition) | Prepared interval | Notes | Raw artifacts |"
 )
 _TABLE_DIVIDER = "| --- | --- | --- | --- | --- | --- | --- | --- |"
-_MARKDOWN_ESCAPES = (
-    ("&", "&amp;"),
-    ("<", "&lt;"),
-    (">", "&gt;"),
-    ("|", "&#124;"),
-    ("!", "&#33;"),
-    ("[", "&#91;"),
-    ("]", "&#93;"),
-    ("(", "&#40;"),
-    (")", "&#41;"),
-    ("`", "&#96;"),
-    ("\n", " "),
-    ("\r", " "),
-)
-
 
 def _interval_text(interval: dict[str, Any] | None) -> str:
     if interval is None:
@@ -102,13 +88,6 @@ def _caption(cohort: dict[str, Any], metric: dict[str, Any]) -> str:
         f"n={samples}; repeats={repeats}; seed policy: {cohort['seed_policy']}\n"
         f"Observation statuses: {observed} (not sample denominators)"
     )
-
-
-def _cell(value: Any) -> str:
-    text = "unavailable" if value is None else str(value)
-    for old, new in _MARKDOWN_ESCAPES:
-        text = text.replace(old, new)
-    return text
 
 
 def _markdown(payload: dict[str, Any]) -> str:

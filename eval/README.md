@@ -30,7 +30,8 @@ To check a local artifact, pass a native Magere-Brug manifest or the handoff
 file emitted by `magere recipe apply` as the first argument to
 `scripts/run_smoke_benchmark.sh`. New recipes use `handoff.quantization_eval`.
 Existing recipes using `handoff.combine_for_ai` and earlier handoff files with
-the legacy schema identifier still load. Handoffs with relative artifact paths
+the legacy schema identifier still load. Keep the emitted `handoff/` and
+`manifests/` directories together. Handoffs with relative artifact paths
 need the original manifest location recorded by the new emitter. Use the
 original manifest directly when an older handoff cannot resolve a relative path.
 

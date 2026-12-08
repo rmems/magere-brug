@@ -13,6 +13,7 @@ from benchmarks.jsonio import ensure_dir, write_json
 from benchmarks.reporting import write_csv
 from benchmarks.runner import run_benchmarks_from_config
 
+from magere_eval.markdown import markdown_text
 from magere_eval.matrix import (
     PROGRESS_FILENAME,
     PROGRESS_VERSION,
@@ -528,10 +529,10 @@ def _render_markdown(report: MatrixReport) -> str:
 
 def _markdown_header(report: MatrixReport) -> list[str]:
     return [
-        f"# Matrix comparison: {report.matrix_name}",
+        f"# Matrix comparison: {markdown_text(report.matrix_name)}",
         "",
-        f"- run_id: `{report.run_id}`",
-        f"- baseline: `{report.baseline_quantization}`",
+        f"- run_id: {markdown_text(report.run_id)}",
+        f"- baseline: {markdown_text(report.baseline_quantization)}",
         f"- cells: {len(report.cells)} "
         f"(completed={report.completed}, failed={report.failed}, skipped={report.skipped})",
         "",
@@ -594,7 +595,7 @@ def _markdown_row(row: dict[str, Any], keys: tuple[str, ...]) -> str:
     for key in keys:
         value = row.get(key)
         if key in identity:
-            values.append(str(value))
+            values.append(markdown_text(str(value)))
         else:
             values.append(_md_num(value))
     return "| " + " | ".join(values) + " |"

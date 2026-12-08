@@ -206,7 +206,7 @@ def test_overflowing_delta_is_not_serialized_as_infinity(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     "run_id",
     [
-        "/tmp/absolute",
+        "/absolute",
         "../../traversal",
         "..",
         ".hidden",

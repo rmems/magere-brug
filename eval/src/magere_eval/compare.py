@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from magere_eval.markdown import markdown_text
 from magere_eval.goz_import import (
     PACK_PROVENANCE_FIELDS,
     GozImportError,
@@ -463,8 +464,8 @@ def _markdown_table(result: CompareResult) -> str:
         return "\n".join(lines)
 
     lines[2:2] = [
-        f"Baseline arm: {result.by_block[0]['baseline_arm']}; "
-        f"Treatment arm: {result.by_block[0]['treatment_arm']}",
+        f"Baseline arm: {markdown_text(result.by_block[0]['baseline_arm'])}; "
+        f"Treatment arm: {markdown_text(result.by_block[0]['treatment_arm'])}",
         "Deltas: treatment - baseline; positive values improve agreement/cosine "
         "but increase drift and runtime.",
     ]
@@ -478,7 +479,7 @@ def _markdown_table(result: CompareResult) -> str:
             return "-"
         if isinstance(v, float):
             return f"{v:.4f}"
-        return str(v)
+        return markdown_text(v)
 
     for row in result.by_block:
         lines.append(

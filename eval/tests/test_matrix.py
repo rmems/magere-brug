@@ -318,6 +318,28 @@ def test_resume_skips_completed_cells(tmp_path: Path) -> None:
     assert second.calls == [fail_id]
 
 
+def test_resume_rejects_changed_dataset_contents(tmp_path: Path) -> None:
+    matrix = load_experiment_matrix(_mini_config(tmp_path))
+    output = tmp_path / "out"
+    _runner(matrix, output, executor=RecordingExecutor()).run()
+
+    data = tmp_path / "data.jsonl"
+    data.write_text('{"prompt":"hello","reference":"updated"}\n', encoding="utf-8")
+    executor = RecordingExecutor()
+    with pytest.raises(MatrixError, match="dataset contents"):
+        _runner(matrix, output, executor=executor).run()
+    assert executor.calls == []
+    assert _runner(matrix, output, executor=executor, resume=False).run().completed == len(matrix.cells)
+
+
+def test_journal_mode_rejects_experiment_options(tmp_path: Path, capsys) -> None:
+    output = tmp_path / "out"
+    journal_config = REPO_ROOT / "configs" / "matrix.sample.json"
+    assert main(["--config", str(journal_config), "--output-dir", str(output), "--seed", "0"]) == 2
+    assert "journal configs do not support --seed" in capsys.readouterr().err
+    assert not output.exists()
+
+
 def test_fresh_reruns_completed_cells(tmp_path: Path) -> None:
     path = _mini_config(
         tmp_path,

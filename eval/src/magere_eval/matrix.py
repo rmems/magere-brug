@@ -411,16 +411,32 @@ def load_experiment_matrix(
 
 
 def matrix_execution_fingerprint(matrix: ExperimentMatrix, *, seed: int) -> str:
-    """Stable id for the selected cell set, effective seed, and matrix settings."""
+    """Stable id for the selected cell set, run settings, and local dataset bytes."""
     payload = "\n".join(
         (
             matrix.name,
             str(seed),
             matrix.baseline_quantization,
             *sorted(cell.cell_id for cell in matrix.cells),
+            *_local_dataset_fingerprints(matrix),
         )
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _local_dataset_fingerprints(matrix: ExperimentMatrix) -> list[str]:
+    base = matrix.config_path.parent if matrix.config_path is not None else Path(".")
+    paths = sorted({cell.dataset.path for cell in matrix.cells if cell.dataset.path})
+    fingerprints = []
+    for name in paths:
+        path = base / name
+        try:
+            with path.open("rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        except FileNotFoundError:
+            digest = "missing"
+        fingerprints.append(json.dumps([name, digest]))
+    return fingerprints
 
 
 def cell_progress_spec(cell: MatrixCell) -> dict[str, Any]:

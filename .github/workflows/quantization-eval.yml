@@ -32,4 +32,4 @@ jobs:
         run: |
           bash scripts/run_smoke_benchmark.sh configs/manifests/safetensors_hf.sample.json --output-dir "$RUNNER_TEMP/quant-smoke"
           uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json --output-dir "$RUNNER_TEMP/matrix"
-          uv run --frozen python scripts/import_goz_experiment.py --help
+          uv run --frozen python scripts/import_goz_experiment.py --input tests/fixtures/goz_multiblock_metrics.sample.json --output-dir "$RUNNER_TEMP/goz-import"

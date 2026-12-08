@@ -61,8 +61,8 @@ def _add_io_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--formats",
-        default="json,csv,markdown",
-        help="Comma-separated outputs: json,csv,markdown",
+        default=None,
+        help="Experiment mode only. Output formats (default: json,csv,markdown).",
     )
 
 
@@ -146,6 +146,20 @@ def _journal_retry(args: argparse.Namespace) -> RetryPolicy | None:
 
 
 def _run_journal_cli(args: argparse.Namespace) -> int:
+    experiment_options = {
+        "--models": args.models,
+        "--families": args.families,
+        "--quant-methods": args.quant_methods,
+        "--datasets": args.datasets,
+        "--seed": args.seed,
+        "--formats": args.formats,
+        "--run-id": args.run_id,
+        "--fail-fast": True if args.fail_fast else None,
+    }
+    unsupported = [option for option, value in experiment_options.items() if value is not None]
+    if unsupported:
+        print(f"matrix failed: journal configs do not support {', '.join(unsupported)}", file=sys.stderr)
+        return 2
     try:
         result = run_matrix(
             args.config, args.output_dir, retry=_journal_retry(args), fresh=args.fresh
@@ -184,7 +198,7 @@ def _run_experiment_cli(args: argparse.Namespace) -> int:
             matrix,
             args.output_dir,
             options=MatrixRunOptions(
-                formats=_parse_formats(args.formats),
+                formats=_parse_formats(args.formats) if args.formats is not None else None,
                 resume=not args.fresh,
                 fail_fast=args.fail_fast,
                 run_id=args.run_id,

@@ -10,6 +10,7 @@ Does not re-run experiments. Format ownership stays in rmems/grok-ozempic.
 from __future__ import annotations
 
 import json
+import secrets
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -122,10 +123,10 @@ class GozImportResult:
 
 
 def _default_run_id() -> str:
-    return (
-        f"{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}."
-        f"{int(time.time() % 1 * 1000):03d}Z-goz-import"
-    )
+    now = time.time()
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(now))
+    millis = int(now % 1 * 1000)
+    return f"{stamp}.{millis:03d}Z-{secrets.token_hex(4)}-goz-import"
 
 
 def _as_float(value: Any) -> float | None:

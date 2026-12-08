@@ -26,6 +26,10 @@ uv run --frozen python scripts/import_goz_experiment.py --input tests/fixtures/g
 uv run --frozen --extra plots python scripts/plot_reports.py --input tests/fixtures/goz_multiblock_metrics.sample.json
 ```
 
+For journal runs, set the seed and selected datasets in the config. For classic
+matrix runs, use `--fresh` once if the saved progress predates local dataset
+fingerprinting, or whenever the dataset contents change.
+
 To check a local artifact, pass a native Magere-Brug manifest or the handoff
 file emitted by `magere recipe apply` as the first argument to
 `scripts/run_smoke_benchmark.sh`. New recipes use `handoff.quantization_eval`.

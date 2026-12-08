@@ -195,24 +195,25 @@ class MatrixRunner:
         return self.output_dir / PROGRESS_FILENAME
 
     def run(self) -> MatrixReport:
+        fingerprint = matrix_execution_fingerprint(self.matrix, seed=self.seed)
         ensure_dir(self.output_dir)
-        progress = self._load_progress() if self.resume else {"cells": {}}
+        progress = self._load_progress(fingerprint) if self.resume else {"cells": {}}
         stored_cells = progress.get("cells")
         if not isinstance(stored_cells, dict):
             stored_cells = {}
 
         outcomes: list[CellOutcome] = []
         for cell in self.matrix.cells:
-            outcome = self._run_or_resume(cell, stored_cells)
+            outcome = self._run_or_resume(cell, stored_cells, fingerprint)
             outcomes.append(outcome)
             stored_cells[cell.cell_id] = outcome_to_progress(outcome)
-            self._write_progress(stored_cells)
+            self._write_progress(stored_cells, fingerprint)
             if outcome.status is CellStatus.FAILED and self.fail_fast:
                 break
 
         if self.fail_fast and len(outcomes) < len(self.matrix.cells):
             self._append_fail_fast_skipped(outcomes, stored_cells)
-            self._write_progress(stored_cells)
+            self._write_progress(stored_cells, fingerprint)
 
         report = build_matrix_report(
             self.matrix,
@@ -226,6 +227,7 @@ class MatrixRunner:
         self,
         cell: MatrixCell,
         stored_cells: dict[str, Any],
+        fingerprint: str,
     ) -> CellOutcome:
         stored = stored_cells.get(cell.cell_id)
         previous = _stored_status(stored)
@@ -248,7 +250,7 @@ class MatrixRunner:
                 bits=None,
             )
         )
-        self._write_progress(stored_cells)
+        self._write_progress(stored_cells, fingerprint)
 
         cell_dir = self.output_dir / "cells" / cell.cell_id
         # Individual cell reports stay JSON/CSV; markdown is matrix-level only.
@@ -263,7 +265,7 @@ class MatrixRunner:
         except Exception as exc:
             return CellOutcome.failed(cell, str(exc))
 
-    def _load_progress(self) -> dict[str, Any]:
+    def _load_progress(self, fingerprint: str) -> dict[str, Any]:
         path = self.progress_path
         if not path.exists():
             return {"cells": {}}
@@ -278,17 +280,15 @@ class MatrixRunner:
             return {"cells": {}}
         if not isinstance(cells, dict):
             raise MatrixError(f"progress file cells must be an object: {path}")
-        _validate_progress_header(payload, self.matrix, seed=self.seed)
+        _validate_progress_header(payload, self.matrix, seed=self.seed, fingerprint=fingerprint)
         return {"cells": cells}
 
-    def _write_progress(self, cells: dict[str, Any]) -> None:
+    def _write_progress(self, cells: dict[str, Any], fingerprint: str) -> None:
         payload = {
             "version": PROGRESS_VERSION,
             "matrix_name": self.matrix.name,
             "matrix_run_id": self.run_id,
-            "matrix_fingerprint": matrix_execution_fingerprint(
-                self.matrix, seed=self.seed
-            ),
+            "matrix_fingerprint": fingerprint,
             "effective_seed": self.seed,
             "baseline_quantization": self.matrix.baseline_quantization,
             "cells": cells,
@@ -327,7 +327,7 @@ def default_matrix_run_id() -> str:
 
 
 def _validate_progress_header(
-    payload: dict[str, Any], matrix: ExperimentMatrix, *, seed: int
+    payload: dict[str, Any], matrix: ExperimentMatrix, *, seed: int, fingerprint: str
 ) -> None:
     if payload.get("matrix_name") != matrix.name:
         raise MatrixError(
@@ -337,11 +337,10 @@ def _validate_progress_header(
         raise MatrixError(
             "progress file effective_seed differs; rerun with --fresh"
         )
-    expected = matrix_execution_fingerprint(matrix, seed=seed)
     stored = payload.get("matrix_fingerprint")
-    if stored != expected:
+    if stored != fingerprint:
         raise MatrixError(
-            "progress file does not match this matrix selection; rerun with --fresh"
+            "progress file does not match this matrix selection or dataset contents; rerun with --fresh"
         )
     if payload.get("baseline_quantization") != matrix.baseline_quantization:
         raise MatrixError(

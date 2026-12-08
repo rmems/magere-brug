@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import struct
-import subprocess
+import subprocess  # nosec B404 - exercise the checked-out Rust CLI.
 
 import pytest
 
@@ -70,9 +70,10 @@ def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
 
 
 def test_recipe_apply_handoff_runs_goz1_smoke(tmp_path: Path) -> None:
-    binary = os.environ.get("MAGERE_EVAL_TEST_BIN")
-    if not binary:
-        pytest.skip("standalone eval suite requires MAGERE_EVAL_TEST_BIN for Rust integration")
+    if os.environ.get("MAGERE_EVAL_TEST_RUST") != "1":
+        pytest.skip("set MAGERE_EVAL_TEST_RUST=1 after building the workspace CLI")
+    executable = "magere.exe" if os.name == "nt" else "magere"
+    binary = Path(__file__).resolve().parents[2] / "target" / "debug" / executable
 
     (tmp_path / "model.gguf").write_bytes(b"fixture")
     pack = tmp_path / "model.goz1"
@@ -87,7 +88,7 @@ def test_recipe_apply_handoff_runs_goz1_smoke(tmp_path: Path) -> None:
         "inputs": {"source_manifest": "native.json"},
         "handoff": {"combine_for_ai": {"enabled": True, "status": "ready"}},
     })
-    subprocess.run(
+    subprocess.run(  # nosec B603 - fixed workspace executable, fixed arguments, no shell.
         [binary, "recipe", "apply", "recipe.json", "--registry", "out/registry.json"],
         cwd=tmp_path,
         check=True,

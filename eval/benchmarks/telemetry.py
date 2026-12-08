@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import os
 import platform
-import subprocess
+import shutil
+import subprocess  # nosec B404 - optional hardware version probes use no shell.
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -115,40 +117,31 @@ def collect_system_snapshot() -> SystemSnapshot:
     )
 
 
+def _version_probe(name: str, *args: str) -> str:
+    executable = shutil.which(name)
+    if executable is None:
+        return ""
+    try:
+        return subprocess.check_output(  # nosec B603 - fixed probe commands, no shell.
+            [executable, *args], text=True, stderr=subprocess.DEVNULL, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+
+
 def _collect_cuda_version() -> str | None:
-    try:
-        output = subprocess.check_output(
-            ["nvidia-smi"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-        )
-        marker = "CUDA Version:"
-        if marker in output:
-            tail = output.split(marker, maxsplit=1)[1].strip()
-            parts = tail.split()
-            if parts:
-                return parts[0]
-    except Exception:
-        pass
+    _, _, smi_version = _version_probe("nvidia-smi").partition("CUDA Version:")
+    if parts := smi_version.split():
+        return parts[0]
+    _, _, nvcc_version = _version_probe("nvcc", "--version").partition("release ")
+    return nvcc_version.partition(",")[0].strip() or None
 
-    try:
-        output = subprocess.check_output(
-            ["nvcc", "--version"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-        )
-        marker = "release "
-        if marker in output:
-            tail = output.split(marker, maxsplit=1)[1]
-            parts = tail.split(",", maxsplit=1)
-            if parts:
-                return parts[0].strip()
-    except Exception:
-        pass
 
-    return None
+def _optional_metric[T](read: Callable[[], T]) -> T | None:
+    try:
+        return read()
+    except Exception:
+        return None
 
 
 def _collect_gpu_info_nvidia() -> tuple[int | None, list[str] | None, str | None]:
@@ -208,53 +201,21 @@ def collect_gpu_metrics() -> list[GPUMetrics] | None:
                 name_bytes = nvmlDeviceGetName(handle)
                 name = name_bytes.decode("utf-8") if isinstance(name_bytes, bytes) else str(name_bytes)
 
-                util = None
-                try:
-                    util = nvmlDeviceGetUtilizationRates(handle).gpu
-                except Exception:
-                    pass
-
-                mem_used = None
-                mem_total = None
-                try:
-                    mem = nvmlDeviceGetMemoryInfo(handle)
-                    mem_used = mem.used // (1024 * 1024)
-                    mem_total = mem.total // (1024 * 1024)
-                except Exception:
-                    pass
-
-                temp = None
-                try:
-                    temp = nvmlDeviceGetTemperature(handle, NVML_TEMPERATURE_GPU)
-                except Exception:
-                    pass
-
-                power = None
-                try:
-                    power = nvmlDeviceGetPowerUsage(handle) / 1000.0
-                except Exception:
-                    pass
-
-                clock_sm = None
-                try:
-                    clock_sm = nvmlDeviceGetClockInfo(handle, NVML_CLOCK_SM)
-                except Exception:
-                    pass
-
-                clock_mem = None
-                try:
-                    clock_mem = nvmlDeviceGetClockInfo(handle, NVML_CLOCK_MEM)
-                except Exception:
-                    pass
+                utilization = _optional_metric(lambda handle=handle: nvmlDeviceGetUtilizationRates(handle).gpu)
+                memory = _optional_metric(lambda handle=handle: nvmlDeviceGetMemoryInfo(handle))
+                temperature = _optional_metric(lambda handle=handle: nvmlDeviceGetTemperature(handle, NVML_TEMPERATURE_GPU))
+                power = _optional_metric(lambda handle=handle: nvmlDeviceGetPowerUsage(handle) / 1000.0)
+                clock_sm = _optional_metric(lambda handle=handle: nvmlDeviceGetClockInfo(handle, NVML_CLOCK_SM))
+                clock_mem = _optional_metric(lambda handle=handle: nvmlDeviceGetClockInfo(handle, NVML_CLOCK_MEM))
 
                 metrics.append(
                     GPUMetrics(
                         index=i,
                         name=name,
-                        utilization_percent=util,
-                        memory_used_mb=mem_used,
-                        memory_total_mb=mem_total,
-                        temperature_c=temp,
+                        utilization_percent=utilization,
+                        memory_used_mb=memory.used // (1024 * 1024) if memory else None,
+                        memory_total_mb=memory.total // (1024 * 1024) if memory else None,
+                        temperature_c=temperature,
                         power_draw_w=power,
                         clock_sm_mhz=clock_sm,
                         clock_memory_mhz=clock_mem,
@@ -520,18 +481,7 @@ def telemetry_to_dict(telemetry: TelemetrySnapshot) -> dict[str, Any]:
         d[f"sys_{k}"] = v
     if telemetry.gpu_metrics:
         d["gpu_metrics"] = [asdict(g) for g in telemetry.gpu_metrics]
-    routing = telemetry.routing
-    d["routing_entropy"] = routing.routing_entropy if routing else None
-    d["spike_density"] = routing.spike_density if routing else None
-    d["latent_stability"] = routing.latent_stability if routing else None
-    d["dv_dt_reductions"] = routing.dv_dt_reductions if routing else None
-    d["event_rate"] = routing.event_rate if routing else None
-    d["firing_rate"] = routing.firing_rate if routing else None
-    d["membrane_pressure"] = routing.membrane_pressure if routing else None
-    d["saaq_delta_q"] = routing.saaq_delta_q if routing else None
-    d["saaq_delta_q_last"] = routing.saaq_delta_q_last if routing else None
-    d["saaq_delta_q_legacy"] = routing.saaq_delta_q_legacy if routing else None
-    d["saaq_delta_q_v15"] = routing.saaq_delta_q_v15 if routing else None
+    d.update(asdict(telemetry.routing or RoutingMetrics()))
     d["saaq_rule"] = telemetry.saaq_rule
     d["saaq_model_family"] = telemetry.saaq_model_family
     d["saaq_delta_q_trajectory"] = (

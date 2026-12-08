@@ -4,8 +4,6 @@ import copy
 import hashlib
 import json
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -537,29 +535,19 @@ def test_invalid_plot_config_and_evidence_fail_as_value_errors(tmp_path):
         report(malformed, tmp_path)
 
 
-def test_cli_rejects_invalid_config_without_traceback(tmp_path):
+def test_cli_rejects_invalid_config_without_traceback(tmp_path, capsys):
+    from scripts.plot_reports import main
+
     config = tmp_path / "plots.json"
     config.write_text(json.dumps({"schema_version": "peira.plot-config.v1", "dpi": 1}))
-    result = subprocess.run(
-        [
-            sys.executable,
-            "scripts/plot_reports.py",
-            "-i",
-            str(FIXTURES / "plot_evidence.sample.json"),
-            "--config",
-            str(config),
-            "--no-plots",
-            "-o",
-            str(tmp_path / "out"),
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 1
-    assert "report generation failed" in result.stderr
-    assert "Traceback" not in result.stderr
+    result = main([
+        "-i", str(FIXTURES / "plot_evidence.sample.json"),
+        "--config", str(config), "--no-plots", "-o", str(tmp_path / "out"),
+    ])
+    stderr = capsys.readouterr().err
+    assert result == 1
+    assert "report generation failed" in stderr
+    assert "Traceback" not in stderr
 
 
 def test_empty_legacy_result_is_rejected(tmp_path):

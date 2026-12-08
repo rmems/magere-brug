@@ -87,7 +87,7 @@ def test_preserve_zero_top2_agreement() -> None:
     raw = {
         "chain": {
             "tokens": 8,
-            "token_seed": 1,
+            "token_seed": 1,  # nosec B105 - numeric experiment RNG seed.
             "per_block": [
                 {
                     "block": 0,

@@ -50,5 +50,5 @@ uv run --frozen --extra plots ruff check .
 uv run --frozen --extra plots pytest -q
 ```
 
-The CI job builds `magere` and sets `MAGERE_EVAL_TEST_BIN` to its absolute
-path so the Python suite also exercises the actual recipe-to-smoke handoff.
+The CI job builds `magere` and sets `MAGERE_EVAL_TEST_RUST=1` so the Python
+suite also exercises the actual recipe-to-smoke handoff.

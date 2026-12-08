@@ -269,27 +269,36 @@ def load_manifest(path: Path) -> ModelManifest:
     path = path.resolve()
     raw = _read_document(path)
     if isinstance(raw, dict) and "schema" in raw and "model_name" not in raw:
-        if raw["schema"] not in (_HANDOFF_SCHEMA, _LEGACY_HANDOFF_SCHEMA):
-            raise ValueError(f"unsupported Magere-Brug handoff schema: {raw['schema']!r}")
-        handoff = _Handoff.model_validate(raw)
-        emitted_path = path.parent.parent / "manifests" / path.name
-        declared = (path.parent / handoff.emitted_manifest).resolve()
-        if (
-            path.parent.name != "handoff"
-            or emitted_path.resolve() != emitted_path
-            or not emitted_path.is_file()
-            or not declared.is_file()
-            or not emitted_path.samefile(declared)
-        ):
-            raise ValueError("handoff must reference its sibling copy in the manifests directory")
-        native = _NativeManifest.model_validate(_read_document(emitted_path))
-        if (native.metadata.manifest_id, native.model.slug) != (handoff.manifest_ref, handoff.model_slug):
-            raise ValueError("handoff identity does not match the emitted manifest")
-        source_path = path.parent / handoff.source_manifest if handoff.source_manifest else emitted_path
-        return native.to_eval_manifest(source_path.parent)
+        return _load_handoff(raw, path)
     if isinstance(raw, dict) and "metadata" in raw and "model_name" not in raw:
         return _NativeManifest.model_validate(raw).to_eval_manifest(path.parent)
     return ModelManifest.model_validate(raw)
+
+
+def _load_handoff(raw: dict[str, Any], path: Path) -> ModelManifest:
+    if raw["schema"] not in (_HANDOFF_SCHEMA, _LEGACY_HANDOFF_SCHEMA):
+        raise ValueError(f"unsupported Magere-Brug handoff schema: {raw['schema']!r}")
+    handoff = _Handoff.model_validate(raw)
+    emitted_path = _emitted_manifest(path, handoff.emitted_manifest)
+    native = _NativeManifest.model_validate(_read_document(emitted_path))
+    if (native.metadata.manifest_id, native.model.slug) != (handoff.manifest_ref, handoff.model_slug):
+        raise ValueError("handoff identity does not match the emitted manifest")
+    source_path = path.parent / handoff.source_manifest if handoff.source_manifest else emitted_path
+    return native.to_eval_manifest(source_path.parent)
+
+
+def _emitted_manifest(path: Path, declared_path: Path) -> Path:
+    emitted_path = path.parent.parent / "manifests" / path.name
+    declared = (path.parent / declared_path).resolve()
+    if (
+        path.parent.name != "handoff"
+        or emitted_path.resolve() != emitted_path
+        or not emitted_path.is_file()
+        or not declared.is_file()
+        or not emitted_path.samefile(declared)
+    ):
+        raise ValueError("handoff must reference its sibling copy in the manifests directory")
+    return emitted_path
 
 
 def load_manifest_from_string(text: str) -> ModelManifest:

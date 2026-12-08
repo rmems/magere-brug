@@ -5,7 +5,7 @@ import os
 import platform
 import random
 import secrets
-import subprocess
+import subprocess  # nosec B404 - Git metadata uses fixed arguments and no shell.
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path

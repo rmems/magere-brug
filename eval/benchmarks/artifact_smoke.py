@@ -685,7 +685,7 @@ def _evaluate_smoke(
         profile,
     )
     accumulator = MetricsAccumulator()
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # nosec B311 - deterministic mock predictions.
     for record in records:
         accumulator.add(record, adapter.predict(record, rng))
     # Mock-only timing: used to build the fixture summary, never reported.

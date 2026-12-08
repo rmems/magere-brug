@@ -6,7 +6,7 @@
 //! produces.
 //!
 //! This module owns the recipe structure, the loader, the validator, the
-//! `register` runner (which emits artifact manifests and combine-for-AI handoff
+//! `register` runner (which emits artifact manifests and quantization eval handoff
 //! files), and a thin apply dispatch for `saaq` recipes that calls
 //! [`crate::saaq::run_saaq_command`]. Execution of the remaining types is
 //! deliberately not implemented here:
@@ -230,8 +230,8 @@ pub struct Handoff {
     pub myelin_accelerator: Option<HandoffTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corinth_canal: Option<HandoffTarget>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub combine_for_ai: Option<HandoffTarget>,
+    #[serde(alias = "combine_for_ai", skip_serializing_if = "Option::is_none")]
+    pub quantization_eval: Option<HandoffTarget>,
 }
 
 impl Handoff {
@@ -244,8 +244,8 @@ impl Handoff {
         if let Some(target) = &self.corinth_canal {
             targets.push(("corinth_canal", target));
         }
-        if let Some(target) = &self.combine_for_ai {
-            targets.push(("combine_for_ai", target));
+        if let Some(target) = &self.quantization_eval {
+            targets.push(("quantization_eval", target));
         }
         targets
     }
@@ -328,7 +328,7 @@ impl Recipe {
     /// Execute the recipe.
     ///
     /// `register` writes the source manifest into the artifact registry, copies
-    /// the manifest, and emits a combine-for-AI handoff file. `saaq` delegates
+    /// the manifest, and emits a quantization eval handoff file. `saaq` delegates
     /// to [`crate::saaq::run_saaq_command`]. The remaining types return an error
     /// naming the issue that owns their runner (or stating they are placeholders).
     pub fn apply(&self, registry_override: Option<&Path>) -> Result<String, String> {

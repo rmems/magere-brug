@@ -4,7 +4,7 @@
 
 magere-brug is a **Spiking Adaptive Activity Quantization (SAAQ) lab** that owns the artifact registry, manifest system, and experiment recipes for selected MoE/SNN quantization experiments. This document describes the manifest format, batch structure, crate layout, and reproducibility guarantees.
 
-The repository name is intentionally humorous (a Dutch bridge engineering reference). Manifest handoff to downstream pipelines (like `combine-for-AI`) is managed via standardized JSON files, but magere-brug itself focuses on SAAQ orchestration: preparing artifacts, defining recipes, and validating SNN-based quantization pipelines.
+The repository name is intentionally humorous (a Dutch bridge engineering reference). Magere-Brug prepares artifacts, defines recipes, validates SAAQ pipelines, and evaluates their quantization evidence in `eval/`. Recipes record lineage in versioned JSON handoff files.
 
 This is **not** a general model-training framework. For model training, see `rmems/agoge-forger`.
 
@@ -167,7 +167,7 @@ magere-brug **calls** these backends later when execution is needed; it does not
 | `source_lineage` | Parent manifest id and source path used for packing |
 | `tensor_summary` | Optional `tensor_count`, `f16_count`, `ternary_count` |
 
-Primary path: **packable source → ternary pack (`magere-grok-process`) → GOZ1 → SAAQ (`magere-corinth-core`) → handoff (`combine-for-AI`)**. AWQ and GPTQ are not supported.
+Primary path: **packable source → ternary pack (`magere-grok-process`) → GOZ1 → SAAQ (`magere-corinth-core`) → quantization evaluation (`eval/`)**. AWQ and GPTQ are not supported.
 
 `magere-grok-process` currently accepts **safetensors** and **npy_dir** as packer `InputFormat`s. NPY directories are recorded in manifests as `source_artifact.format: "local_dir"` (`npy_dir` is **not** a valid `source_artifact.format`) and mapped to `InputFormat::NpyDir` before packing. GGUF remains a first-class *registry* source format for local routing and SAAQ, but is not a direct packer input yet.
 
@@ -183,7 +183,7 @@ Primary path: **packable source → ternary pack (`magere-grok-process`) → GOZ
 - `outputs.manifest_id` — id of the manifest to write after a pack run
 - `outputs.output_dir` — directory for pack, export, or SAAQ run outputs
 - `calibration` — dataset config for pack/export recipes; forbidden on `register` and `saaq`
-- `handoff` — forward-declared `myelin-accelerator` / `corinth-canal` / `combine-for-AI` placeholders (binary/ternary/SAAQ kernel families)
+- `handoff` — forward-declared `myelin-accelerator` / `corinth-canal` / `quantization_eval` targets (binary/ternary/SAAQ kernel families)
 - `saaq` — SAAQ runner configuration; only valid on `type: "saaq"` recipes (see [SAAQ Runner](#saaq-runner) below)
 
 A recipe without a `pack` block is reference-only (example: `configs/recipes/goz1-ref-example.json`; runnable SAAQ example: `configs/recipes/saaq-example.json`).
@@ -224,7 +224,7 @@ A **recipe** is a small JSON document under `configs/recipes/` that says what to
 
 | `type` | Meaning | Runner |
 |--------|---------|--------|
-| `register` | Record an existing source artifact (GGUF, safetensors, HF repo, local dir) without conversion | **`magere recipe apply`** — writes the registry, copies the artifact manifest, and emits a combine-for-AI handoff file |
+| `register` | Record an existing source artifact (GGUF, safetensors, HF repo, local dir) without conversion | **`magere recipe apply`** — writes the registry, copies the artifact manifest, and emits a quantization eval handoff file |
 | `goz1_pack` | Pack a source into a GOZ1 artifact | **`magere pack-goz1`** when the recipe carries a `pack` block (`magere recipe apply` validates and points here) |
 | `ternary_pack` | Ternary weight pack, normally emitted as GOZ1 | **`magere pack-goz1`** when the recipe carries a `pack` block |
 | `gguf_export` | Optional conversion from safetensors/HF/local-dir to GGUF | Placeholder — existing GGUF files skip this and use `register` |
@@ -271,7 +271,7 @@ AWQ and GPTQ are **not** recipe types. They were removed from the primary path (
   "handoff": {
     "myelin_accelerator": { "enabled": false, "status": "placeholder", "kernel_types": ["ternary", "binary", "saaq"] },
     "corinth_canal": { "enabled": false, "status": "placeholder" },
-    "combine_for_ai": { "enabled": true, "status": "ready", "pipeline_id": "..." }
+    "quantization_eval": { "enabled": true, "status": "ready", "pipeline_id": "..." }
   }
 }
 ```
@@ -285,7 +285,7 @@ AWQ and GPTQ are **not** recipe types. They were removed from the primary path (
 | `outputs.registry_path` | Registry file to write; the `--registry` flag overrides it |
 | `outputs.lineage` | Provenance recorded on the emitted artifact so a pack traces back to its source |
 | `calibration` | Dataset, sample count, and seed. Accepted by ternary/GOZ1 pack and optional GGUF export recipes; `register` and `saaq` recipes must not carry it |
-| `handoff` | Forward-declared placeholders for `myelin-accelerator` (binary/ternary/SAAQ kernels), `corinth-canal`, and `combine-for-AI`. magere-brug records the intent and lineage; it never executes CUDA kernels |
+| `handoff` | Forward-declared placeholders for `myelin-accelerator` (binary/ternary/SAAQ kernels), `corinth-canal`, and the local quantization evaluator. magere-brug records the intent and lineage; it never executes CUDA kernels |
 
 Relative `inputs.*` references are resolved against the recipe file's directory up to the repository root, so a recipe in `configs/recipes/` can name a repo-root-relative `manifests/examples/*.json` from anywhere. Output paths (`registry_path`) resolve against the working directory.
 
@@ -296,7 +296,7 @@ Relative `inputs.*` references are resolved against the recipe file's directory 
 1. Validates the recipe and the referenced source manifest.
 2. Upserts the model into the artifact registry (`outputs.registry_path` or `--registry`).
 3. Copies the source manifest to `<registry-or-output-dir>/manifests/<manifest_id>.json`.
-4. Writes a combine-for-AI handoff file to `<registry-or-output-dir>/handoff/<manifest_id>.json` with `schema: magere-brug/combine-for-ai-handoff/1`, source path/checksum, and `benchmark_linkage.status: ready`.
+4. Writes a quantization eval handoff file to `<registry-or-output-dir>/handoff/<manifest_id>.json` with `schema: magere-brug/quantization-eval-handoff/1`, source path/checksum, original manifest path, and benchmark linkage. See [quantization evaluation](../eval/README.md) for supported inputs.
 
 Existing GGUF artifacts (OLMoE, DeepSeek Coder, other Batch A MoE GGUFs) go through this path with **no conversion**. Safetensors / HF local-dir sources register the same way.
 
@@ -575,7 +575,7 @@ Generated Artifact (GOZ1)
   ↓ [register in manifest: path, checksum, lineage — status "planned" while the packer is a skeleton]
 SAAQ validation (magere-corinth-core) — may also start from GGUF registry sources
   ↓ [magere run-saaq <recipe> → latent_telemetry.csv + run_manifest.json]
-Benchmark / reporting (combine-for-AI)
+Quantization evaluation and reporting (eval/)
   ↓
 Results & Analysis
 ```
@@ -640,7 +640,7 @@ cargo run --bin magere -- recipe inspect configs/recipes/ternary-pack-goz1-examp
 cargo run --bin magere -- recipe apply configs/recipes/register-gguf-example.json --registry artifacts/registry.json
 ```
 
-**Output:** For `type: "register"`, the registered model, the copied artifact manifest, and the combine-for-AI handoff path. For `saaq`, the same summary as `magere run-saaq`. For `goz1_pack` / `ternary_pack`, an error that names `magere pack-goz1`. For `gguf_export`, an error stating the conversion is a placeholder.
+**Output:** For `type: "register"`, the registered model, the copied artifact manifest, and the quantization eval handoff path. For `saaq`, the same summary as `magere run-saaq`. For `goz1_pack` / `ternary_pack`, an error that names `magere pack-goz1`. For `gguf_export`, an error stating the conversion is a placeholder.
 
 ### Pack a GOZ1 Artifact from a Recipe
 
@@ -668,7 +668,7 @@ The runner:
 6. emits `<output_dir>/<outputs.manifest_id>.manifest.json` with a `generated_artifact` recording format, path, SHA256, size, `source_lineage` back to the source manifest plus the dissect manifest's path and SHA256 (the input that actually determines the tensor table), and a `tensor_summary` counted from the file (preserve-tier tensors share the FP16 on-disk encoding and are counted in `f16_count`), and
 7. registers that manifest under the slug `<source slug>_goz1`. A re-run replaces that entry only when it was written by `pack-goz1` and is still a planned skeleton. A finished pack, a foreign manifest id, or another slug that already owns the output path is refused before any pack bytes are written. `outputs.register: false` writes the pack and manifest and leaves the registry unchanged.
 
-> **Skeleton caveat.** `run_quantize` does not load real tensor weights yet: it emits a 4-byte placeholder payload with a placeholder `[1, 1]` shape per tensor. The result is a structurally valid GOZ1 *shell*, not a checkpoint. The CLI says so on every run, and the emitted `generated_artifact.status` is deliberately **`planned`** — the only value in the schema's status enum that does not assert a finished artifact while still allowing `path` and `checksum` to be recorded. The same notice is copied verbatim into the emitted `metadata.description`. Nothing downstream (SAAQ, `myelin-accelerator`, `combine-for-AI`) may consume these files as weights until real tensor loading lands in `magere-grok-process`.
+> **Skeleton caveat.** `run_quantize` does not load real tensor weights yet: it emits a 4-byte placeholder payload with a placeholder `[1, 1]` shape per tensor. The result is a structurally valid GOZ1 *shell*, not a checkpoint. The CLI says so on every run, and the emitted `generated_artifact.status` is deliberately **`planned`** — the only value in the schema's status enum that does not assert a finished artifact while still allowing `path` and `checksum` to be recorded. The same notice is copied verbatim into the emitted `metadata.description`. Nothing downstream (SAAQ, `myelin-accelerator`, eval tooling) may consume these files as weights until real tensor loading lands in `magere-grok-process`.
 
 ### Run a SAAQ Recipe
 
@@ -734,7 +734,7 @@ cd scripts && python -m pytest tests/test_manifest.py -v
 
 ### Manifest Handoff Format
 
-magere-brug creates standardized JSON handoff files for downstream consumers (e.g., `combine-for-AI`):
+magere-brug creates standardized JSON handoff files for quantization evaluation:
 
 ```json
 {
@@ -770,7 +770,7 @@ Manifests track SAAQ experiment metadata:
 - ✓ Rust CLI skeleton (parsing, validation, registry)
 - ✓ Python helper script stubs (GGUF/safetensors inspection)
 - ✓ Example manifests (including GOZ1 pack example)
-- ✓ Recipe schema, loader, validator, `register` runner (`magere recipe validate|inspect|apply`), and automatic artifact-manifest / combine-for-AI handoff emission
+- ✓ Recipe schema, loader, validator, `register` runner (`magere recipe validate|inspect|apply`), and automatic artifact-manifest / quantization eval handoff emission
 - ✓ Recipe schema for GOZ1 refs, plus an executable `pack` block
 - ✓ Recipe-driven ternary pack → GOZ1 via `magere pack-goz1` (skeleton payloads; see caveat above)
 - ✓ Recipe-driven SAAQ runner (`magere run-saaq`) with deterministic telemetry + run manifest
@@ -803,4 +803,4 @@ Manifests track SAAQ experiment metadata:
   - `corinth-canal` — reference SAAQ implementation
   - `myelin-accelerator` — Blackwell-first CUDA kernels for neuromorphic inference
   - `xai-dissect` — static analysis of Grok-family checkpoints
-  - `combine-for-AI` — neutral benchmark harness for quantization experiments
+  - `peira` — post-training LLM evaluation harness

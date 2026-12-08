@@ -14,10 +14,10 @@
     "output_dir": "/exports/redpajama"
   },
   "handoff": {
-    "combine_for_ai": {
+    "quantization_eval": {
       "enabled": false,
       "status": "placeholder",
-      "notes": "If a GGUF export is produced later, combine-for-AI can score it. Prefer registering an already-local GGUF instead."
+      "notes": "If a GGUF export is produced later, the quantization eval tools can score it. Prefer registering an already-local GGUF instead."
     }
   }
 }

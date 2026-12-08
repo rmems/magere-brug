@@ -414,7 +414,7 @@ fn accepts_schema_fields_the_packer_records_without_applying_calibration() {
         "seed": 1
     });
     recipe["handoff"] = json!({
-        "combine_for_ai": { "enabled": false, "status": "placeholder" },
+        "quantization_eval": { "enabled": false, "status": "placeholder" },
         "corinth_canal": { "enabled": false, "status": "placeholder" },
         "myelin_accelerator": { "enabled": false, "status": "placeholder" }
     });

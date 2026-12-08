@@ -12,10 +12,10 @@
     "registry_path": "artifacts/registry.json"
   },
   "handoff": {
-    "combine_for_ai": {
+    "quantization_eval": {
       "enabled": true,
       "status": "ready",
-      "notes": "Existing GGUF can be benchmarked directly in combine-for-AI without a GGUF export step."
+      "notes": "Existing GGUF can be benchmarked directly with the in-repo quantization eval tools without a GGUF export step."
     },
     "myelin_accelerator": {
       "enabled": false,

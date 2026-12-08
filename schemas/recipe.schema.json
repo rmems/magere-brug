@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "magere-brug Recipe",
-  "description": "Recipe pipeline schema for registering existing artifacts and driving hybrid/ternary GOZ1 experiments. A recipe declares what to register, pack, optionally export to GGUF, or calibrate; it never contains model weights. `register` is implemented in `magere recipe apply` and emits artifact manifests plus combine-for-AI handoff files. `saaq` is implemented in `magere run-saaq` and is also reachable from `magere recipe apply`. `goz1_pack`/`ternary_pack` recipes with a `pack` block are executed by `magere pack-goz1` (`magere recipe apply` validates them and points there). `gguf_export` is an optional conversion placeholder \u2014 existing GGUF artifacts are registered without conversion. AWQ and GPTQ are removed comparison paths and are rejected everywhere in this schema.",
+  "description": "Recipe pipeline schema for registering existing artifacts and driving hybrid/ternary GOZ1 experiments. A recipe declares what to register, pack, optionally export to GGUF, or calibrate; it never contains model weights. `register` is implemented in `magere recipe apply` and emits artifact manifests plus quantization eval handoff files. `saaq` is implemented in `magere run-saaq` and is also reachable from `magere recipe apply`. `goz1_pack`/`ternary_pack` recipes with a `pack` block are executed by `magere pack-goz1` (`magere recipe apply` validates them and points there). `gguf_export` is an optional conversion placeholder \u2014 existing GGUF artifacts are registered without conversion. AWQ and GPTQ are removed comparison paths and are rejected everywhere in this schema.",
   "type": "object",
   "required": [
     "recipe_id",
@@ -48,7 +48,7 @@
           "uniqueItems": true
         },
         "pipeline_id": {
-          "description": "Downstream pipeline identifier (e.g. a combine-for-AI benchmark pipeline)",
+          "description": "Downstream pipeline identifier (e.g. a quantization eval pipeline)",
           "allOf": [
             {
               "$ref": "#/definitions/safe_string"
@@ -272,7 +272,7 @@
     },
     "handoff": {
       "type": "object",
-      "description": "Forward-declared handoff placeholders for downstream repositories. magere-brug does not execute any of these; they exist so a recipe can carry the intent and lineage across repo boundaries.",
+      "description": "Handoff targets for CUDA kernels, reference SAAQ, and local quantization evaluation. Recipes record intent and lineage; evaluation runs separately.",
       "properties": {
         "myelin_accelerator": {
           "description": "CUDA kernel execution target (repo: myelin-accelerator)",
@@ -290,15 +290,22 @@
             }
           ]
         },
-        "combine_for_ai": {
-          "description": "Benchmark scoring target (repo: combine-for-AI)",
+        "quantization_eval": {
+          "description": "In-repo quantization evaluation target",
           "allOf": [
             {
               "$ref": "#/definitions/handoff_target"
             }
           ]
+        },
+        "combine_for_ai": {
+          "description": "Legacy spelling for quantization_eval",
+          "$ref": "#/definitions/handoff_target"
         }
       },
+      "allOf": [
+        { "not": { "required": ["quantization_eval", "combine_for_ai"] } }
+      ],
       "additionalProperties": false
     },
     "pack": {

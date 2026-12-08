@@ -42,7 +42,7 @@ fn test_apply_register_writes_registry() {
 
     assert!(output.contains("sample-register-apply"), "{output}");
     assert!(output.contains("Emitted manifest"), "{output}");
-    assert!(output.contains("combine-for-AI handoff"), "{output}");
+    assert!(output.contains("quantization eval handoff"), "{output}");
     assert!(registry_path.is_file(), "registry file was not written");
 
     let written = std::fs::read_to_string(&registry_path).expect("read registry");
@@ -65,14 +65,14 @@ fn test_apply_register_writes_registry() {
     );
     assert!(
         emitted_handoff.is_file(),
-        "combine-for-AI handoff was not emitted"
+        "quantization eval handoff was not emitted"
     );
 
     let handoff: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&emitted_handoff).unwrap()).unwrap();
     assert_eq!(handoff["model_slug"], "sample_model");
     assert_eq!(handoff["benchmark_linkage"]["status"], "pending");
-    assert_eq!(handoff["schema"], "magere-brug/combine-for-ai-handoff/1");
+    assert_eq!(handoff["schema"], "magere-brug/quantization-eval-handoff/1");
 }
 
 #[test]

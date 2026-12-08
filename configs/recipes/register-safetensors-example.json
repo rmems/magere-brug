@@ -21,10 +21,10 @@
       "kernel_types": ["ternary", "binary", "saaq"],
       "notes": "Forward-declared only. Kernel execution lives in myelin-accelerator; magere-brug records lineage, not kernels."
     },
-    "combine_for_ai": {
+    "quantization_eval": {
       "enabled": false,
       "status": "placeholder",
-      "notes": "Forward-declared only. Benchmark scoring is owned by combine-for-AI; magere recipe apply still emits a handoff file."
+      "notes": "Forward-declared only. Benchmark scoring is owned by magere-brug; magere recipe apply still emits a handoff file."
     }
   }
 }

@@ -92,13 +92,13 @@ impl Recipe {
         )?;
         write_emitted_manifest(&base, &source.path, &source.bytes, &emitted_manifest)?;
 
-        let payload = combine_handoff_payload(self, &source.manifest, &emitted_manifest);
+        let payload = eval_handoff_payload(self, source, &emitted_manifest);
         let serialized = serde_json::to_string_pretty(&payload)
-            .map_err(|e| format!("failed to serialize combine-for-AI handoff: {e}"))?;
+            .map_err(|e| format!("failed to serialize quantization eval handoff: {e}"))?;
         write_regular_file_under_base(&base, &emitted_handoff, serialized.as_bytes(), "handoff")
             .map_err(|e| {
                 format!(
-                    "failed to write combine-for-AI handoff {}: {e}",
+                    "failed to write quantization eval handoff {}: {e}",
                     emitted_handoff.display()
                 )
             })?;
@@ -198,10 +198,15 @@ fn prepare_registry_update(
     Ok(registry)
 }
 
-fn combine_handoff_payload(recipe: &Recipe, manifest: &Manifest, emitted_manifest: &Path) -> Value {
+fn eval_handoff_payload(
+    recipe: &Recipe,
+    source: &RegisterSource,
+    emitted_manifest: &Path,
+) -> Value {
+    let manifest = &source.manifest;
     let status = benchmark_linkage_status(recipe, manifest);
     let mut payload = json!({
-        "schema": "magere-brug/combine-for-ai-handoff/1",
+        "schema": "magere-brug/quantization-eval-handoff/1",
         "recipe_id": recipe.recipe_id,
         "manifest_ref": manifest.metadata.manifest_id,
         "model_slug": manifest.model.slug,
@@ -210,6 +215,7 @@ fn combine_handoff_payload(recipe: &Recipe, manifest: &Manifest, emitted_manifes
             "path": manifest.source_artifact.path,
         },
         "emitted_manifest": emitted_manifest.display().to_string(),
+        "source_manifest": source.path.display().to_string(),
         "benchmark_linkage": { "status": status },
     });
     if let Some(checksum) = source_checksum(manifest) {
@@ -229,7 +235,7 @@ fn benchmark_linkage_status(recipe: &Recipe, manifest: &Manifest) -> String {
     if let Some(target) = recipe
         .handoff
         .as_ref()
-        .and_then(|handoff| handoff.combine_for_ai.as_ref())
+        .and_then(|handoff| handoff.quantization_eval.as_ref())
     {
         return target.effective_status().to_string();
     }
@@ -244,7 +250,7 @@ fn handoff_pipeline_id(recipe: &Recipe, manifest: &Manifest) -> Option<String> {
     recipe
         .handoff
         .as_ref()
-        .and_then(|handoff| handoff.combine_for_ai.as_ref())
+        .and_then(|handoff| handoff.quantization_eval.as_ref())
         .and_then(|target| target.pipeline_id.clone())
         .or_else(|| {
             manifest
@@ -302,7 +308,7 @@ fn format_register_report(
         append_generated_lines(&mut out, generated);
     }
     out.push_str(&format!(
-        "  Registered to: {}\n  Emitted manifest: {}\n  combine-for-AI handoff: {}",
+        "  Registered to: {}\n  Emitted manifest: {}\n  quantization eval handoff: {}",
         registry_path.display(),
         emitted_manifest.display(),
         emitted_handoff.display()

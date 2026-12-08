@@ -13,10 +13,10 @@ In scope:
 - SAAQ recipes and experiment tracking
 - CPU-only SNN pipeline components (`crates/magere-corinth-core`)
 - Calibration config and per-run handoff files
+- Quantization artifact checks, archived evidence and matrix campaigns (`eval/`)
 
 Out of scope:
 - CUDA kernels for neuromorphic inference (live in `myelin-accelerator`)
-- Benchmark scoring harnesses (live in `combine-for-AI`)
 - General model-training code (live in `rmems/agoge-forger`)
 - Grok-family checkpoint analysis (live in `xai-dissect`)
 
@@ -32,7 +32,7 @@ Out of scope:
 - `corinth-canal` — reference SAAQ implementation
 - `rmems/agoge-forger` — model-training forge
 - `myelin-accelerator` — Blackwell-first CUDA kernels for neuromorphic inference
-- `combine-for-AI` — neutral benchmark harness for quantization experiments
+- `peira` — post-training LLM evaluation harness
 - `xai-dissect` — static analysis of Grok-family checkpoints
 
 ## Build and validation

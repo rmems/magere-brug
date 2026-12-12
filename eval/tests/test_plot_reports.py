@@ -4,32 +4,11 @@ import copy
 import hashlib
 import json
 import math
-from pathlib import Path
 
 import pytest
 
 from magere_eval.plot_reports import generate_reports
-
-FIXTURES = Path(__file__).parent / "fixtures"
-ROOT = Path(__file__).parents[1]
-CONFIG = ROOT / "configs" / "plots.sample.json"
-
-
-def archive(tmp_path, records):
-    path = tmp_path / "archive.json"
-    path.write_text(
-        json.dumps({"schema_version": "peira.plot-evidence.v1", "records": records})
-    )
-    return path
-
-
-def fixture_records():
-    return json.loads((FIXTURES / "plot_evidence.sample.json").read_text())["records"]
-
-
-def report(path, tmp_path, *, plots=False):
-    written = generate_reports([path], tmp_path / "reports", CONFIG, plots=plots)
-    return written, json.loads(written["json"].read_text())
+from tests.plot_fixtures import CONFIG, FIXTURES, archive, fixture_records, report
 
 
 def test_prepared_values_intervals_counts_and_source_hash_survive(tmp_path):
@@ -204,42 +183,6 @@ def test_missing_unknown_or_malformed_input_is_actionable(tmp_path):
         report(path, tmp_path)
 
 
-def _normalized_archive(**extra):
-    return {
-        "run": {"schema": "magere_eval.multiblock_metrics.v1"},
-        "results": [
-            {"arm": "expert_only", "block_index": 0, "route_top1_agreement": 0.5}
-        ],
-        "certification": {},
-        "summary": [],
-        **extra,
-    }
-
-
-def test_normalized_archive_null_or_bad_declared_versions_are_rejected(tmp_path):
-    path = tmp_path / "archive.json"
-    for extra in (
-        {"schema_version": None},
-        {"peira_import_schema": None},
-        {"combine_import_schema": 2},
-        {"combine_import_schema": None},
-    ):
-        path.write_text(json.dumps(_normalized_archive(**extra)))
-        with pytest.raises(ValueError, match="version"):
-            report(path, tmp_path)
-
-
-def test_normalized_archive_valid_version_fallback_is_accepted(tmp_path):
-    path = tmp_path / "archive.json"
-    path.write_text(
-        json.dumps(
-            _normalized_archive(schema_version=None, peira_import_schema=1)
-        )
-    )
-    _, payload = report(path, tmp_path)
-    assert payload["cohorts"]
-
-
 def test_prerename_plot_evidence_schema_is_named_in_error(tmp_path):
     path = tmp_path / "archive.json"
     path.write_text(
@@ -247,111 +190,6 @@ def test_prerename_plot_evidence_schema_is_named_in_error(tmp_path):
     )
     with pytest.raises(ValueError, match="predates the peira rename"):
         report(path, tmp_path)
-
-
-def test_legacy_results_without_run_fail_without_traceback(tmp_path):
-    for payload in ({"results": [{"arm": "a"}]}, {"results": []}):
-        path = tmp_path / "no-run.json"
-        path.write_text(json.dumps(payload))
-        with pytest.raises(ValueError, match="schema"):
-            report(path, tmp_path)
-
-
-def test_legacy_quantization_raw_and_import_reports_keep_route_and_residual_views(tmp_path):
-    from magere_eval.experiment_import import import_experiment, write_import_reports
-
-    source = FIXTURES / "multiblock_metrics.sample.json"
-    imported = import_experiment(source)
-    legacy = write_import_reports(imported, tmp_path / "legacy", run_id="legacy")[
-        "json"
-    ]
-    for path in (source, legacy):
-        written, payload = report(path, tmp_path)
-        cohort = payload["cohorts"][0]
-        assert cohort["input_provenance"] == "fixture"
-        assert cohort["execution_kind"] == "import"
-        assert cohort["comparison_policy"] == "legacy observations: unqualified"
-        route = next(
-            m for m in cohort["metrics"] if m["name"] == "route_top1_agreement"
-        )
-        drift = next(m for m in cohort["metrics"] if m["name"] == "resid_in_drift")
-        assert [o["value"] for o in route["observations"]] == [
-            1.0,
-            0.999,
-            0.887695,
-            0.999,
-        ]
-        assert [o["value"] for o in drift["observations"]] == [0, 0, 0.277, 0]
-        assert "unqualified" in written["markdown"].read_text()
-
-
-def test_legacy_route_threshold_failure_does_not_erase_observation(tmp_path):
-    written, payload = report(FIXTURES / "route_preservation.sample.json", tmp_path)
-    route = next(
-        m
-        for m in payload["cohorts"][0]["metrics"]
-        if m["name"] == "route_top1_agreement"
-    )
-    assert math.isclose(route["observations"][0]["value"], 0.6396484375)
-    assert "fail" in route["observations"][0]["notes"]
-    assert "fail" in written["markdown"].read_text()
-    divergence = next(
-        m for m in payload["cohorts"][0]["metrics"] if m["name"] == "expert_load_js"
-    )
-    assert divergence["unit"] == "unknown"  # route schema does not declare a log base
-
-
-def test_legacy_normalized_rows_from_different_origins_stay_separate(tmp_path):
-    from magere_eval.experiment_import import import_experiment
-
-    imported = import_experiment(FIXTURES / "multiblock_metrics.sample.json")
-    raw = imported.to_payload(run_id="mixed")
-    raw["results"][1]["source_path"] = "another-experiment.json"
-    source = tmp_path / "mixed.json"
-    source.write_text(json.dumps(raw))
-    _, payload = report(source, tmp_path)
-    assert len(payload["cohorts"]) == 2
-    assert {c["context"]["source_path"] for c in payload["cohorts"]} == {
-        str(FIXTURES / "multiblock_metrics.sample.json"),
-        "another-experiment.json",
-    }
-
-
-def test_legacy_explicit_v1_and_missing_arms_are_not_dropped(tmp_path):
-    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
-    raw["schema_version"] = 1
-    del raw["chain"]["per_block"][1]["expert_only"]
-    raw["chain"]["blocks"].append(2)  # declared block never produced results
-    source = tmp_path / "partial.json"
-    source.write_text(json.dumps(raw))
-    written, payload = report(source, tmp_path)
-    route = next(
-        m
-        for m in payload["cohorts"][0]["metrics"]
-        if m["name"] == "route_top1_agreement"
-    )
-    by_arm_block = {(o["series"], o["block_index"]): o for o in route["observations"]}
-    assert len(by_arm_block) == 6
-    assert by_arm_block[("expert_only", 0)]["value"] == 1
-    for arm, block in (("expert_only", 1), ("expert_only", 2), ("fp16_control", 2)):
-        assert by_arm_block[(arm, block)]["value"] is None
-        assert by_arm_block[(arm, block)]["status"] == "missing"
-    assert "missing=3" in written["markdown"].read_text()
-
-
-def test_empty_legacy_and_regeneration_cannot_leave_stale_csv(tmp_path):
-    source = tmp_path / "legacy.json"
-    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
-    source.write_text(json.dumps(raw))
-    written, _ = report(source, tmp_path)
-    assert written["csv"].exists()
-    raw["chain"]["per_block"] = []
-    raw["chain"]["blocks"] = []
-    source.write_text(json.dumps(raw))
-    written, payload = report(source, tmp_path)
-    assert payload["cohorts"] == []
-    assert "No observations" in written["markdown"].read_text()
-    assert not (tmp_path / "reports" / "csv" / "plot-report.csv").exists()
 
 
 def test_csv_preserves_source_hash_and_raw_references(tmp_path):
@@ -372,15 +210,6 @@ def test_csv_preserves_source_hash_and_raw_references(tmp_path):
         ]
         == "raw.json"
     )
-
-
-def test_malformed_legacy_blocks_are_rejected_not_silently_removed(tmp_path):
-    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
-    raw["chain"]["per_block"].append(None)
-    source = tmp_path / "malformed.json"
-    source.write_text(json.dumps(raw))
-    with pytest.raises(ValueError, match="per_block"):
-        report(source, tmp_path)
 
 
 def test_repeated_input_is_rejected_not_counted_as_independent_evidence(tmp_path):
@@ -404,39 +233,6 @@ def test_duplicate_incomplete_observations_are_rejected(tmp_path):
     record["block_index"] = 0
     _, payload = report(archive(tmp_path, [record, repeated]), tmp_path)
     assert len(payload["cohorts"]) == 2
-
-
-def test_failed_legacy_arm_never_becomes_successful_observation(tmp_path):
-    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
-    raw["chain"]["per_block"][1]["expert_only"]["status"] = "failed"
-    raw["chain"]["per_block"][1]["fp16_control"]["status"] = "ok"
-    del raw["chain"]["per_block"][1]["fp16_control"]["expert_load_js_bits"]
-    source = tmp_path / "failed.json"
-    source.write_text(json.dumps(raw))
-    written, payload = report(source, tmp_path)
-    route = next(
-        m
-        for m in payload["cohorts"][0]["metrics"]
-        if m["name"] == "route_top1_agreement"
-    )
-    failed = next(
-        o
-        for o in route["observations"]
-        if o["series"] == "expert_only" and o["block_index"] == 1
-    )
-    assert failed["status"] == "failed"
-    assert failed["value"] is None
-    assert "failed=1" in written["markdown"].read_text()
-    load = next(
-        m for m in payload["cohorts"][0]["metrics"] if m["name"] == "expert_load_js"
-    )
-    missing = next(
-        o
-        for o in load["observations"]
-        if o["series"] == "fp16_control" and o["block_index"] == 1
-    )
-    assert missing["status"] == "missing"
-    assert missing["value"] is None
 
 
 def test_headless_plots_and_regeneration_are_deterministic(tmp_path):
@@ -468,20 +264,6 @@ def test_prepared_interval_outside_estimate_preserves_confidence_precision(tmp_p
         payload["cohorts"][0]["metrics"][0]["observations"][0]["value"], 0.75
     )
     assert "95.5%" in written["markdown"].read_text()
-
-
-def _normalized(rows):
-    return {
-        "peira_import_schema": 1,
-        "run": {"schema": "magere_eval.multiblock_metrics.v1"},
-        "results": rows,
-    }
-
-
-def _write_raw(tmp_path, name, payload):
-    path = tmp_path / name
-    path.write_text(json.dumps(payload))
-    return path
 
 
 def test_unknown_extra_context_is_isolated(tmp_path):
@@ -550,97 +332,6 @@ def test_cli_rejects_invalid_config_without_traceback(tmp_path, capsys):
     assert "Traceback" not in stderr
 
 
-def test_empty_legacy_result_is_rejected(tmp_path):
-    path = _write_raw(tmp_path, "empty-row.json", _normalized([{}]))
-    with pytest.raises(ValueError, match="non-empty arm"):
-        report(path, tmp_path)
-
-
-def test_malformed_legacy_metric_is_rejected_not_missing(tmp_path):
-    path = _write_raw(
-        tmp_path,
-        "bad-metric.json",
-        _normalized(
-            [
-                {
-                    "arm": "expert_only",
-                    "block_index": 0,
-                    "route_top1_agreement": "bad",
-                }
-            ]
-        ),
-    )
-    with pytest.raises(ValueError, match="route_top1_agreement"):
-        report(path, tmp_path)
-    absent = _write_raw(
-        tmp_path,
-        "absent-metric.json",
-        _normalized([{"arm": "expert_only", "block_index": 0}]),
-    )
-    _, payload = report(absent, tmp_path)
-    route = next(
-        metric
-        for metric in payload["cohorts"][0]["metrics"]
-        if metric["name"] == "route_top1_agreement"
-    )
-    assert route["observations"][0]["value"] is None
-    assert route["observations"][0]["status"] == "missing"
-
-
-def test_malformed_raw_experiment_metric_and_bool_block_are_rejected(tmp_path):
-    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
-    raw["chain"]["per_block"][0]["expert_only"]["router_top1_agreement"] = "bad"
-    path = _write_raw(tmp_path, "bad-raw.json", raw)
-    with pytest.raises(ValueError, match="router_top1_agreement"):
-        report(path, tmp_path)
-    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
-    raw["chain"]["blocks"] = [True, 1]
-    path = _write_raw(tmp_path, "bool-block.json", raw)
-    with pytest.raises(ValueError, match="nonnegative"):
-        report(path, tmp_path)
-
-
-def test_malformed_route_observation_is_rejected(tmp_path):
-    raw = json.loads((FIXTURES / "route_preservation.sample.json").read_text())
-    raw["summary"][0]["observed"] = "bad"
-    path = _write_raw(tmp_path, "bad-route.json", raw)
-    with pytest.raises(ValueError, match="router_top1_agreement"):
-        report(path, tmp_path)
-
-
-def test_non_finite_legacy_metric_is_rejected(tmp_path):
-    path = _write_raw(
-        tmp_path,
-        "nan-metric.json",
-        _normalized(
-            [
-                {
-                    "arm": "expert_only",
-                    "block_index": 0,
-                    "route_top1_agreement": float("nan"),
-                }
-            ]
-        ),
-    )
-    with pytest.raises(ValueError, match="non-finite"):
-        report(path, tmp_path)
-
-
-def test_source_path_label_is_not_opened(tmp_path):
-    from magere_eval.experiment_import import import_experiment
-
-    imported = import_experiment(FIXTURES / "multiblock_metrics.sample.json")
-    raw = imported.to_payload(run_id="label")
-    raw["results"][0]["source_path"] = "![x](https://evil.example/passwd.png)"
-    path = _write_raw(tmp_path, "labeled.json", raw)
-    written, payload = report(path, tmp_path)
-    labels = {cohort["context"]["source_path"] for cohort in payload["cohorts"]}
-    assert "![x](https://evil.example/passwd.png)" in labels
-    text = written["markdown"].read_text()
-    assert "![" not in text
-    assert "](" not in text
-
-
 def test_large_block_cohort_still_writes_summaries_and_plot(tmp_path):
     pytest.importorskip("matplotlib")
     base = fixture_records()[0]
@@ -661,8 +352,9 @@ def test_large_block_cohort_still_writes_summaries_and_plot(tmp_path):
 
 def test_block_intervals_follow_series_color_and_dodge():
     pytest.importorskip("matplotlib")
-    from magere_eval.plot_render import _draw_observations
     from matplotlib import pyplot as plt
+
+    from magere_eval.plot_render import _draw_observations
 
     observations = [
         {

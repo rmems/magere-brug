@@ -215,6 +215,14 @@ impl Recipe {
     }
 }
 
+fn recipe_field_path(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}.{name}")
+    }
+}
+
 pub(super) fn reject_explicit_nulls(value: &serde_json::Value, path: &str) -> Result<(), String> {
     match value {
         serde_json::Value::Null => {
@@ -222,22 +230,13 @@ pub(super) fn reject_explicit_nulls(value: &serde_json::Value, path: &str) -> Re
             Err(format!("{field} must not be null"))
         }
         serde_json::Value::Array(values) => {
-            for (index, value) in values.iter().enumerate() {
-                reject_explicit_nulls(value, &format!("{path}[{index}]"))?;
-            }
-            Ok(())
+            values.iter().enumerate().try_for_each(|(index, value)| {
+                reject_explicit_nulls(value, &format!("{path}[{index}]"))
+            })
         }
-        serde_json::Value::Object(fields) => {
-            for (name, value) in fields {
-                let field = if path.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{path}.{name}")
-                };
-                reject_explicit_nulls(value, &field)?;
-            }
-            Ok(())
-        }
+        serde_json::Value::Object(fields) => fields.iter().try_for_each(|(name, value)| {
+            reject_explicit_nulls(value, &recipe_field_path(path, name))
+        }),
         _ => Ok(()),
     }
 }

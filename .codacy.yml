@@ -5,3 +5,9 @@
 exclude_paths:
   - AGENTS.md
   - CLAUDE.md
+
+# The generated Python lockfile is dependency data. Leave dependency scans enabled.
+engines:
+  metric:
+    exclude_paths:
+      - "eval/uv.lock"

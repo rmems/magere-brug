@@ -119,19 +119,25 @@ def _source_profile(
     source: SourceArtifact, path: Path | None
 ) -> tuple[str | None, str | None, str | None]:
     """Return the runtime, mock profile and any source availability error."""
-    if source.format == ArtifactFormat.GGUF:
-        if path and path.is_file():
-            return "gguf", "gguf", None
-        return None, None, "GGUF source artifact path does not exist"
-    if source.format == ArtifactFormat.LOCAL_DIR:
-        if path and path.is_dir():
-            return "local_dir", "fp16", None
-        return None, None, "Source directory does not exist"
     if source.format in (ArtifactFormat.SAFETENSORS, ArtifactFormat.HF):
         if source.hf_repo_id or _local_model_exists(path):
             return "safetensors_hf", "fp16", None
         return None, None, "HF/Safetensors source is not loadable: missing local path and hf_repo_id"
-    return None, None, f"Unsupported source format for smoke run: {source.format.value}"
+    return _local_source_profile(source.format, path)
+
+
+def _local_source_profile(
+    fmt: ArtifactFormat, path: Path | None
+) -> tuple[str | None, str | None, str | None]:
+    if fmt == ArtifactFormat.GGUF:
+        if path and path.is_file():
+            return "gguf", "gguf", None
+        return None, None, "GGUF source artifact path does not exist"
+    if fmt == ArtifactFormat.LOCAL_DIR:
+        if path and path.is_dir():
+            return "local_dir", "fp16", None
+        return None, None, "Source directory does not exist"
+    return None, None, f"Unsupported source format for smoke run: {fmt.value}"
 
 
 def _default_dataset_path() -> Path:

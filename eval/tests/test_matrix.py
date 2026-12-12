@@ -15,123 +15,21 @@ from magere_eval.matrix import (
     CellStatus,
     MatrixCell,
     MatrixError,
-    MatrixModelSpec,
     MatrixSelection,
-    comparison_metrics,
-    family_aggregates,
     load_experiment_matrix,
     load_matrix_config,
     outcome_to_progress,
-    relative_drop,
-    ratio,
 )
-from magere_eval.matrix_runner import MatrixRunner, MatrixRunOptions, build_matrix_report
 from scripts.run_matrix import build_parser, main
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-SAMPLE_JSON = REPO_ROOT / "configs" / "matrix" / "corinth_canal.sample.json"
-SAMPLE_TOML = REPO_ROOT / "configs" / "matrix" / "corinth_canal.sample.toml"
-
-
-class RecordingExecutor:
-    """Mock adapter stand-in: records cells and returns deterministic metrics."""
-
-    def __init__(self, fail_on: frozenset[str] | None = None) -> None:
-        self.calls: list[str] = []
-        self.fail_on = fail_on or frozenset()
-
-    def run_cell(self, cell: MatrixCell, **kwargs: object) -> CellOutcome:
-        self.calls.append(cell.cell_id)
-        if cell.cell_id in self.fail_on and self.calls.count(cell.cell_id) == 1:
-            raise RuntimeError(f"injected failure for {cell.cell_id}")
-        bits = {"fp16": 16, "awq": 4, "gptq": 4, "ternary": 2}[cell.quantization]
-        accuracy = {
-            "fp16": 0.90,
-            "awq": 0.85,
-            "gptq": 0.84,
-            "ternary": 0.80,
-        }[cell.quantization]
-        throughput = {
-            "fp16": 100.0,
-            "awq": 150.0,
-            "gptq": 140.0,
-            "ternary": 180.0,
-        }[cell.quantization]
-        vram = {
-            "fp16": 14.0,
-            "awq": 10.5,
-            "gptq": 11.0,
-            "ternary": 6.0,
-        }[cell.quantization]
-        return CellOutcome(
-            cell=cell,
-            status=CellStatus.COMPLETED,
-            run_id=f"run-{cell.cell_id}",
-            accuracy=accuracy,
-            perplexity=10.0,
-            throughput=throughput,
-            latency_ms=5.0,
-            vram_gb=vram,
-            bits=bits,
-        )
-
-
-def _runner(
-    matrix,
-    output_dir: Path,
-    executor: RecordingExecutor | None = None,
-    **options: object,
-) -> MatrixRunner:
-    return MatrixRunner(
-        matrix,
-        output_dir,
-        executor=executor,
-        options=MatrixRunOptions(**options),
-    )
-
-
-def _write_jsonl(path: Path) -> None:
-    path.write_text(
-        json.dumps({"prompt": "hello", "reference": "world"}) + "\n",
-        encoding="utf-8",
-    )
-
-
-def _mini_config(
-    tmp_path: Path,
-    *,
-    models: list[dict[str, object]] | None = None,
-    quantization: list[str] | None = None,
-    extra: dict[str, object] | None = None,
-) -> Path:
-    dataset = tmp_path / "data.jsonl"
-    _write_jsonl(dataset)
-    payload: dict[str, object] = {
-        "matrix_version": "1.0.0",
-        "matrix_name": "mini",
-        "seed": 7,
-        "baseline_quantization": "fp16",
-        "quantization": quantization or ["fp16", "awq"],
-        "models": models
-        or [
-            {"name": "olmoe-1b-7b", "family": "olmoe", "backend": "mock"},
-            {"name": "zaya-1", "family": "zaya", "backend": "mock"},
-        ],
-        "datasets": [
-            {
-                "name": "lambada",
-                "source": "jsonl",
-                "path": str(dataset),
-                "split": "validation",
-                "max_samples": 1,
-            }
-        ],
-    }
-    if extra:
-        payload.update(extra)
-    path = tmp_path / "matrix.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    return path
+from tests.matrix_fixtures import (
+    REPO_ROOT,
+    SAMPLE_JSON,
+    SAMPLE_TOML,
+    RecordingExecutor,
+    make_runner,
+    mini_config,
+    write_jsonl,
+)
 
 
 def test_sample_json_expands_to_21_corinth_canal_cells() -> None:
@@ -157,8 +55,8 @@ def test_sample_toml_matches_json_lineup() -> None:
 def test_cartesian_product_models_quants_datasets(tmp_path: Path) -> None:
     dataset_a = tmp_path / "a.jsonl"
     dataset_b = tmp_path / "b.jsonl"
-    _write_jsonl(dataset_a)
-    _write_jsonl(dataset_b)
+    write_jsonl(dataset_a)
+    write_jsonl(dataset_b)
     config_path = tmp_path / "matrix.json"
     payload = {
         "matrix_name": "product",
@@ -183,7 +81,7 @@ def test_cartesian_product_models_quants_datasets(tmp_path: Path) -> None:
 
 
 def test_per_model_and_quant_filtering(tmp_path: Path) -> None:
-    path = _mini_config(tmp_path)
+    path = mini_config(tmp_path)
     matrix = load_experiment_matrix(
         path,
         extra_select=MatrixSelection(
@@ -197,7 +95,7 @@ def test_per_model_and_quant_filtering(tmp_path: Path) -> None:
 
 
 def test_family_filter_and_exclude(tmp_path: Path) -> None:
-    path = _mini_config(
+    path = mini_config(
         tmp_path,
         extra={
             "select": {"families": ["olmoe"]},
@@ -210,7 +108,7 @@ def test_family_filter_and_exclude(tmp_path: Path) -> None:
 
 
 def test_empty_selection_raises(tmp_path: Path) -> None:
-    path = _mini_config(tmp_path)
+    path = mini_config(tmp_path)
     with pytest.raises(MatrixError, match="matched no cells"):
         load_experiment_matrix(
             path, extra_select=MatrixSelection(models=frozenset({"missing"}))
@@ -218,70 +116,13 @@ def test_empty_selection_raises(tmp_path: Path) -> None:
 
 
 def test_unknown_quantization_raises(tmp_path: Path) -> None:
-    path = _mini_config(tmp_path, quantization=["fp16", "not-a-real-quant"])
+    path = mini_config(tmp_path, quantization=["fp16", "not-a-real-quant"])
     with pytest.raises(MatrixError, match="unknown quantization"):
         load_experiment_matrix(path)
 
 
-def test_comparison_metric_formulas() -> None:
-    assert relative_drop(0.90, 0.81) == pytest.approx(0.1)
-    assert ratio(16.0, 4.0) == pytest.approx(4.0)
-    assert relative_drop(14.0, 10.5) == pytest.approx((14.0 - 10.5) / 14.0)
-    assert ratio(150.0, 100.0) == pytest.approx(1.5)
-    assert relative_drop(0.0, 0.1) is None
-    assert ratio(1.0, 0.0) is None
-
-
-def test_comparison_metrics_against_baseline(tmp_path: Path) -> None:
-    path = _mini_config(
-        tmp_path,
-        models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
-        quantization=["fp16", "awq"],
-    )
-    matrix = load_experiment_matrix(path)
-    report = _runner(
-        matrix,
-        tmp_path / "out",
-        executor=RecordingExecutor(),
-        formats=["json"],
-        resume=False,
-        run_id="cmp",
-    ).run()
-    by_quant = {row["quantization"]: row for row in report.cells}
-    fp16 = by_quant["fp16"]
-    awq = by_quant["awq"]
-    assert fp16["relative_accuracy_drop"] == pytest.approx(0.0)
-    assert fp16["compression_ratio"] == pytest.approx(1.0)
-    assert fp16["throughput_gain"] == pytest.approx(1.0)
-    assert fp16["vram_savings"] == pytest.approx(0.0)
-    assert awq["relative_accuracy_drop"] == pytest.approx((0.90 - 0.85) / 0.90)
-    assert awq["compression_ratio"] == pytest.approx(16 / 4)
-    assert awq["throughput_gain"] == pytest.approx(150 / 100)
-    assert awq["vram_savings"] == pytest.approx((14.0 - 10.5) / 14.0)
-
-
-def test_family_level_aggregation(tmp_path: Path) -> None:
-    path = _mini_config(tmp_path)
-    matrix = load_experiment_matrix(path)
-    report = _runner(
-        matrix,
-        tmp_path / "out",
-        executor=RecordingExecutor(),
-        formats=["json"],
-        resume=False,
-        run_id="fam",
-    ).run()
-    families = {row["family"]: row for row in report.by_family}
-    assert set(families) == {"olmoe", "zaya"}
-    assert families["olmoe"]["cell_count"] == 2
-    assert families["olmoe"]["model_count"] == 1
-    assert families["olmoe"]["mean_relative_accuracy_drop"] == pytest.approx(
-        (0.90 - 0.85) / 0.90
-    )
-
-
 def test_resume_skips_completed_cells(tmp_path: Path) -> None:
-    path = _mini_config(
+    path = mini_config(
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
         quantization=["fp16", "awq"],
@@ -290,7 +131,7 @@ def test_resume_skips_completed_cells(tmp_path: Path) -> None:
     fail_id = [cell.cell_id for cell in matrix.cells if cell.quantization == "awq"][0]
     output = tmp_path / "out"
     first = RecordingExecutor(fail_on=frozenset({fail_id}))
-    report1 = _runner(
+    report1 = make_runner(
         matrix,
         output,
         executor=first,
@@ -303,7 +144,7 @@ def test_resume_skips_completed_cells(tmp_path: Path) -> None:
     assert len(first.calls) == 2
 
     second = RecordingExecutor()
-    report2 = _runner(
+    report2 = make_runner(
         matrix,
         output,
         executor=second,
@@ -317,17 +158,17 @@ def test_resume_skips_completed_cells(tmp_path: Path) -> None:
 
 
 def test_resume_rejects_changed_dataset_contents(tmp_path: Path) -> None:
-    matrix = load_experiment_matrix(_mini_config(tmp_path))
+    matrix = load_experiment_matrix(mini_config(tmp_path))
     output = tmp_path / "out"
-    _runner(matrix, output, executor=RecordingExecutor()).run()
+    make_runner(matrix, output, executor=RecordingExecutor()).run()
 
     data = tmp_path / "data.jsonl"
     data.write_text('{"prompt":"hello","reference":"updated"}\n', encoding="utf-8")
     executor = RecordingExecutor()
     with pytest.raises(MatrixError, match="dataset contents"):
-        _runner(matrix, output, executor=executor).run()
+        make_runner(matrix, output, executor=executor).run()
     assert executor.calls == []
-    assert _runner(matrix, output, executor=executor, resume=False).run().completed == len(matrix.cells)
+    assert make_runner(matrix, output, executor=executor, resume=False).run().completed == len(matrix.cells)
 
 
 def test_journal_mode_rejects_experiment_options(tmp_path: Path, capsys) -> None:
@@ -339,14 +180,14 @@ def test_journal_mode_rejects_experiment_options(tmp_path: Path, capsys) -> None
 
 
 def test_fresh_reruns_completed_cells(tmp_path: Path) -> None:
-    path = _mini_config(
+    path = mini_config(
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
         quantization=["fp16"],
     )
     matrix = load_experiment_matrix(path)
     output = tmp_path / "out"
-    _runner(
+    make_runner(
         matrix,
         output,
         executor=RecordingExecutor(),
@@ -355,7 +196,7 @@ def test_fresh_reruns_completed_cells(tmp_path: Path) -> None:
         run_id="a",
     ).run()
     rerun = RecordingExecutor()
-    _runner(
+    make_runner(
         matrix,
         output,
         executor=rerun,
@@ -366,49 +207,15 @@ def test_fresh_reruns_completed_cells(tmp_path: Path) -> None:
     assert len(rerun.calls) == 1
 
 
-def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
-    path = _mini_config(
-        tmp_path,
-        models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
-        quantization=["fp16", "ternary"],
-    )
-    matrix = load_experiment_matrix(path)
-    output = tmp_path / "out"
-    report = _runner(
-        matrix,
-        output,
-        executor=RecordingExecutor(),
-        formats=["json", "csv", "markdown"],
-        resume=False,
-        run_id="side-by-side",
-    ).run()
-    json_path = output / "json" / "side-by-side.matrix.json"
-    csv_path = output / "csv" / "side-by-side.matrix.csv"
-    family_csv = output / "csv" / "side-by-side.matrix-family.csv"
-    md_path = output / "markdown" / "side-by-side.matrix.md"
-    assert json_path.exists()
-    assert csv_path.exists()
-    assert family_csv.exists()
-    assert md_path.exists()
-    payload = json.loads(json_path.read_text(encoding="utf-8"))
-    assert payload["matrix"]["cell_count"] == 2
-    assert {row["quantization"] for row in payload["cells"]} == {"fp16", "ternary"}
-    markdown = md_path.read_text(encoding="utf-8")
-    assert "Side-by-side cells" in markdown
-    assert "Family aggregates" in markdown
-    assert "olmoe" in markdown
-    assert report.completed == 2
-
-
 def test_end_to_end_with_mock_model_adapter(tmp_path: Path) -> None:
-    path = _mini_config(
+    path = mini_config(
         tmp_path,
         models=[{"name": "toy-olmoe", "family": "olmoe", "backend": "mock"}],
         quantization=["fp16", "ternary"],
     )
     matrix = load_experiment_matrix(path)
     output = tmp_path / "out"
-    report = _runner(
+    report = make_runner(
         matrix,
         output,
         formats=["json", "csv"],
@@ -431,7 +238,7 @@ def test_end_to_end_with_mock_model_adapter(tmp_path: Path) -> None:
 
 def test_sample_matrix_orchestrates_all_families(tmp_path: Path) -> None:
     matrix = load_experiment_matrix(SAMPLE_JSON)
-    report = _runner(
+    report = make_runner(
         matrix,
         tmp_path / "out",
         executor=RecordingExecutor(),
@@ -452,7 +259,7 @@ def test_cli_help() -> None:
 
 
 def test_cli_filters_and_runs(tmp_path: Path) -> None:
-    path = _mini_config(tmp_path)
+    path = mini_config(tmp_path)
     output = tmp_path / "out"
     code = main(
         [
@@ -485,7 +292,7 @@ def test_unsupported_suffix_raises(tmp_path: Path) -> None:
 
 
 def test_matrix_omitted_split_reaches_named_dataset_catalog(tmp_path: Path) -> None:
-    path = _mini_config(tmp_path)
+    path = mini_config(tmp_path)
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["datasets"] = [{"name": "gsm8k", "source": "gsm8k"}]
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -497,79 +304,8 @@ def test_matrix_omitted_split_reaches_named_dataset_catalog(tmp_path: Path) -> N
     assert resolve_hf_split(spec, catalog_entry(spec.source)) == "test"
 
 
-def test_comparison_without_baseline_is_null() -> None:
-    cell = MatrixCell(
-        model=MatrixModelSpec(
-            name="m",
-            family="olmoe",
-            backend="mock",
-            revision="local",
-            quantization=("ternary",),
-        ),
-        quantization="ternary",
-        dataset=DatasetSpec(name="lambada", source="jsonl"),
-    )
-    treatment = CellOutcome(
-        cell=cell,
-        status=CellStatus.COMPLETED,
-        run_id="t",
-        accuracy=0.8,
-        perplexity=1.0,
-        throughput=200.0,
-        latency_ms=1.0,
-        vram_gb=5.5,
-        bits=2,
-    )
-    metrics = comparison_metrics(treatment, None)
-    assert metrics.relative_accuracy_drop is None
-    assert metrics.compression_ratio is None
-
-
-def test_family_aggregates_ignore_failed_rows() -> None:
-    rows = [
-        {
-            "family": "olmoe",
-            "model": "a",
-            "status": "completed",
-            "quantization": "ternary",
-            "accuracy": 0.8,
-            "throughput": 10.0,
-            "vram_gb": 5.0,
-            "relative_accuracy_drop": 0.1,
-            "compression_ratio": 4.0,
-            "throughput_gain": 1.5,
-            "vram_savings": 0.2,
-        },
-        {
-            "family": "olmoe",
-            "model": "a",
-            "status": "failed",
-            "quantization": "awq",
-            "accuracy": None,
-        },
-    ]
-    grouped = family_aggregates(rows, baseline_quantization="fp16")
-    assert len(grouped) == 1
-    assert grouped[0]["cell_count"] == 1
-    assert grouped[0]["mean_relative_accuracy_drop"] == pytest.approx(0.1)
-
-
-def test_build_matrix_report_counts_failed_cells(tmp_path: Path) -> None:
-    path = _mini_config(
-        tmp_path,
-        models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
-        quantization=["fp16"],
-    )
-    matrix = load_experiment_matrix(path)
-    failed = CellOutcome.failed(matrix.cells[0], "boom")
-    report = build_matrix_report(matrix, [failed], run_id="fail")
-    assert report.failed == 1
-    assert report.completed == 0
-    assert report.cells[0]["status"] == "failed"
-
-
 def test_unsupported_matrix_version_raises(tmp_path: Path) -> None:
-    path = _mini_config(tmp_path)
+    path = mini_config(tmp_path)
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["matrix_version"] = "9.9.9"
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -578,35 +314,35 @@ def test_unsupported_matrix_version_raises(tmp_path: Path) -> None:
 
 
 def test_progress_rejects_different_matrix_selection(tmp_path: Path) -> None:
-    path = _mini_config(
+    path = mini_config(
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
         quantization=["fp16"],
     )
     matrix = load_experiment_matrix(path)
     output = tmp_path / "out"
-    _runner(matrix, output, executor=RecordingExecutor(), formats=["json"], resume=False).run()
+    make_runner(matrix, output, executor=RecordingExecutor(), formats=["json"], resume=False).run()
     other_dir = tmp_path / "other"
     other_dir.mkdir()
-    other_path = _mini_config(
+    other_path = mini_config(
         other_dir,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
         quantization=["fp16", "awq"],
     )
     other = load_experiment_matrix(other_path)
     with pytest.raises(MatrixError, match="does not match this matrix selection"):
-        _runner(other, output, executor=RecordingExecutor(), formats=["json"], resume=True).run()
+        make_runner(other, output, executor=RecordingExecutor(), formats=["json"], resume=True).run()
 
 
 def test_fail_fast_skips_remaining_cells(tmp_path: Path) -> None:
-    path = _mini_config(
+    path = mini_config(
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
         quantization=["fp16", "awq", "ternary"],
     )
     matrix = load_experiment_matrix(path)
     fail_id = matrix.cells[0].cell_id
-    report = _runner(
+    report = make_runner(
         matrix,
         tmp_path / "out",
         executor=RecordingExecutor(fail_on=frozenset({fail_id})),
@@ -621,7 +357,7 @@ def test_fail_fast_skips_remaining_cells(tmp_path: Path) -> None:
 
 
 def test_cli_returns_nonzero_when_cells_fail(tmp_path: Path) -> None:
-    path = _mini_config(
+    path = mini_config(
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
         quantization=["fp16"],
@@ -639,32 +375,12 @@ def test_cli_returns_nonzero_when_cells_fail(tmp_path: Path) -> None:
     )
     assert code == 0
 
-    missing = tmp_path / "missing.jsonl"
-    broken = tmp_path / "broken-matrix.json"
-    broken.write_text(
-        json.dumps(
-            {
-                "matrix_name": "broken",
-                "seed": 1,
-                "baseline_quantization": "fp16",
-                "quantization": ["fp16"],
-                "models": [{"name": "toy", "family": "olmoe", "backend": "mock"}],
-                "datasets": [
-                    {
-                        "name": "lambada",
-                        "source": "jsonl",
-                        "path": str(missing),
-                        "max_samples": 1,
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
+    # Keep the same valid matrix and remove only its input dataset.
+    (tmp_path / "data.jsonl").unlink()
     code = main(
         [
             "--config",
-            str(broken),
+            str(path),
             "--output-dir",
             str(tmp_path / "out2"),
             "--formats",

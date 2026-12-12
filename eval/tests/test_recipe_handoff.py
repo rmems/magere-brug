@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import subprocess  # nosec B404 - exercise the checked-out Rust CLI.
+import subprocess  # nosec B404
 
 import pytest
 
@@ -86,7 +86,9 @@ def test_recipe_apply_handoff_runs_ternary_smoke(tmp_path: Path, target: str) ->
         "inputs": {"source_manifest": "native.json"},
         "handoff": {target: {"enabled": True, "status": "ready"}},
     })
-    subprocess.run(  # nosec B603 - fixed workspace executable, fixed arguments, no shell.
+    # argv[0] is the display name. The absolute workspace binary is passed
+    # explicitly so the test never searches PATH for a different installation.
+    subprocess.run(  # nosec B603 B607
         ["magere", "recipe", "apply", "recipe.json", "--registry", "out/registry.json"],
         executable=binary,
         timeout=30,

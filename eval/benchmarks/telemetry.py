@@ -4,7 +4,7 @@ import json
 import os
 import platform
 import shutil
-import subprocess  # nosec B404 - optional hardware version probes use no shell.
+import subprocess  # nosec B404
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -111,9 +111,10 @@ def collect_system_snapshot() -> SystemSnapshot:
 
 def _collect_cuda_version() -> str | None:
     """Prefer the driver report, falling back to the installed compiler."""
+    # Resolve both executables explicitly and pass only fixed arguments.
     if smi := shutil.which("nvidia-smi"):
         try:
-            report = subprocess.check_output(  # nosec B603 B607 - resolved executable, fixed arguments.
+            report = subprocess.check_output(  # nosec B603 B607
                 ["nvidia-smi"], executable=smi, text=True, stderr=subprocess.DEVNULL, timeout=5,
             )
         except (OSError, subprocess.SubprocessError, UnicodeError):
@@ -122,7 +123,7 @@ def _collect_cuda_version() -> str | None:
             return parts[0]
     if nvcc := shutil.which("nvcc"):
         try:
-            report = subprocess.check_output(  # nosec B603 B607 - resolved executable, fixed arguments.
+            report = subprocess.check_output(  # nosec B603 B607
                 ["nvcc", "--version"], executable=nvcc, text=True, stderr=subprocess.DEVNULL, timeout=5,
             )
             return report.partition("release ")[2].partition(",")[0].strip() or None

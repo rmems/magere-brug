@@ -279,7 +279,7 @@ def _run_identity(
 
 def _run_counts(
     summary: dict[str, Any] | None,
-    series: LatentTelemetrySeries,
+    series: LatentTelemetrySeries | None,
     ticks: TickTelemetrySeries | None,
 ) -> tuple[int | None, int | None]:
     metrics = _summary_metrics(summary)
@@ -287,7 +287,7 @@ def _run_counts(
     if ticks_completed is None and ticks is not None:
         ticks_completed = ticks.tick_count
     latent_rows = _as_int(metrics.get("latent_rows"))
-    if latent_rows is None and series.row_count:
+    if latent_rows is None and series is not None:
         latent_rows = series.row_count
     return ticks_completed, latent_rows
 
@@ -297,7 +297,7 @@ def _merge_run(parts: _MergeInputs) -> CorinthCanalRun:
     experiment_id, family, slug, projection = _run_identity(
         parts.summary, parts.manifest, parts.experiment_id_fallback
     )
-    ticks_completed, latent_rows = _run_counts(parts.summary, overlay, parts.ticks)
+    ticks_completed, latent_rows = _run_counts(parts.summary, parts.series, parts.ticks)
     return CorinthCanalRun(
         experiment_id=experiment_id,
         artifact_version=TELEMETRY_ARTIFACT_VERSION,

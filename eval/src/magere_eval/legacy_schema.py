@@ -5,7 +5,6 @@ from __future__ import annotations
 from magere_eval.experiment_import import SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1
 
 
-SUPPORTED_VERSIONS = (1, "1", "v1", "1.0")
 EXPERIMENT_SCHEMAS = {SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1}
 ARMS = ("expert_only", "fp16_control")
 # Use declared quantization units. The route schema's undeclared JS log base is rewritten

@@ -116,9 +116,10 @@ def test_preserve_zero_top2_agreement() -> None:
         assert row.route_top2_agreement == pytest.approx(0.0)
 
 
-def test_reject_unsupported_schema_version() -> None:
+@pytest.mark.parametrize("version", ["v99", True])
+def test_reject_unsupported_schema_version(version: object) -> None:
     raw = {
-        "peira_import_schema": "v99",
+        "peira_import_schema": version,
         "chain": {"per_block": [{"block": 0, "expert_only": {}}]},
     }
     with tempfile.TemporaryDirectory() as tmp:

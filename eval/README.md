@@ -46,6 +46,11 @@ measurements unavailable or unsupported.
 
 ## Run a matrix
 
+For comparisons, include the baseline profile (by default `fp16`) for
+each model and dataset. You can also run a single profile. Without a
+matching baseline, comparison metrics stay unset. Likelihood-only datasets
+contribute perplexity and are excluded from mean accuracy.
+
 ```bash
 uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json --output-dir reports/journal
 uv run --frozen python scripts/run_matrix.py --config configs/matrix/corinth_canal.sample.toml --output-dir reports/classic

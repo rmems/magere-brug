@@ -24,6 +24,8 @@ def test_normalized_archive_null_or_bad_declared_versions_are_rejected(tmp_path)
     path = tmp_path / "archive.json"
     for extra in (
         {"schema_version": None},
+        {"schema_version": True},
+        {"combine_import_schema": True},
         {"peira_import_schema": None},
         {"combine_import_schema": 2},
         {"combine_import_schema": None},

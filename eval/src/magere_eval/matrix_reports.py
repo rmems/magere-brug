@@ -82,6 +82,8 @@ def write_matrix_reports(
     formats: list[str],
 ) -> dict[str, Path]:
     formats = validate_formats(formats)
+    if "csv" in formats and not report.cells:
+        raise MatrixError("no matrix cells to write to csv")
     written: dict[str, Path] = {}
     _write_json_report(report, output_dir, formats, written)
     _write_csv_reports(report, output_dir, formats, written)
@@ -112,8 +114,6 @@ def _write_csv_reports(
 ) -> None:
     if "csv" not in formats:
         return
-    if not report.cells:
-        raise MatrixError("no matrix cells to write to csv")
     path = output_dir / "csv" / f"{report.run_id}.matrix.csv"
     write_csv(path, [_ordered_row(row, _CELL_COLUMNS) for row in report.cells])
     written["csv"] = path

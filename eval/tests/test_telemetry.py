@@ -24,7 +24,7 @@ from benchmarks.telemetry import (
 SAMPLE_CORINTH = {
     "artifact_version": "0.1.0",
     "experiment_id": "snn-telemetry-001",
-    "routing_entropy": 2.718,
+    "routing_entropy": 0.8175,
     "spike_density": 0.42,
     "event_rate": 150.0,
     "latent_stability": 0.95,
@@ -169,7 +169,7 @@ def test_corinth_canal_from_dict() -> None:
     artifact = CorinthCanalArtifact.from_dict(SAMPLE_CORINTH)
     assert artifact.artifact_version == "0.1.0"
     assert artifact.experiment_id == "snn-telemetry-001"
-    assert artifact.routing_entropy == 2.718
+    assert artifact.routing_entropy == 0.8175
     assert artifact.spike_density == 0.42
     assert artifact.dv_dt_reductions == 0.12
 
@@ -222,7 +222,7 @@ def test_merge_upstream_corinth_only() -> None:
     corinth = CorinthCanalArtifact.from_dict(SAMPLE_CORINTH)
     merged = merge_upstream_artifacts(telemetry, corinth=corinth)
     assert merged.routing is not None
-    assert merged.routing.routing_entropy == 2.718
+    assert merged.routing.routing_entropy == 0.8175
     assert merged.routing.spike_density == 0.42
     assert merged.kernel_occupancy is None
 
@@ -266,7 +266,7 @@ def test_merge_upstream_both() -> None:
     myelin = MyelinAcceleratorArtifact.from_dict(SAMPLE_MYELIN)
     merged = merge_upstream_artifacts(telemetry, corinth=corinth, myelin=myelin)
     assert merged.routing is not None
-    assert merged.routing.routing_entropy == 2.718
+    assert merged.routing.routing_entropy == 0.8175
     assert merged.kernel_occupancy == 0.78
     assert merged.vram_bandwidth_gbps == 900.0
 
@@ -303,6 +303,8 @@ def test_load_fixture_files() -> None:
     assert myelin_path.exists(), f"missing fixture: {myelin_path}"
     c = CorinthCanalArtifact.from_file(corinth_path)
     assert c.experiment_id == "snn-telemetry-001"
+    run = CorinthCanalArtifact.from_path(fixture_dir / "corinth_canal")
+    assert c.routing_entropy == pytest.approx(run.routing_entropy)
     assert c.firing_rate == pytest.approx(7.3875)
     m = MyelinAcceleratorArtifact.from_file(myelin_path)
     assert m.benchmark_id == "myelin-conv2d-001"

@@ -16,10 +16,8 @@ from typing import Any, Iterable, Mapping
 
 from benchmarks.datasets import DatasetSpec
 from benchmarks.models import QuantizationRegistry, default_quantization_registry
-# Re-export the original matrix API for scripts and existing callers.
+from magere_eval import matrix_config
 from magere_eval.matrix_config import (
-    CORINTH_CANAL_FAMILIES as CORINTH_CANAL_FAMILIES,
-    MATRIX_VERSION as MATRIX_VERSION,
     ExperimentMatrix,
     MatrixCell,
     MatrixDatasetConfig,
@@ -32,9 +30,13 @@ from magere_eval.matrix_config import (
     load_matrix_config,
     merge_selections,
     selection_from_config,
-    MatrixSelect as MatrixSelect,
-    slugify as slugify,
 )
+
+# Preserve the original import paths for callers of the matrix API.
+CORINTH_CANAL_FAMILIES = matrix_config.CORINTH_CANAL_FAMILIES
+MATRIX_VERSION = matrix_config.MATRIX_VERSION
+MatrixSelect = matrix_config.MatrixSelect
+slugify = matrix_config.slugify
 
 PROGRESS_VERSION = 1
 PROGRESS_FILENAME = "matrix-progress.json"
@@ -298,7 +300,7 @@ def comparison_metrics(
         return ComparisonMetrics(None, None, None, None)
     if treatment.cell.quantization == baseline.cell.quantization:
         return ComparisonMetrics(
-            relative_accuracy_drop=0.0,
+            relative_accuracy_drop=0.0 if baseline.accuracy is not None else None,
             compression_ratio=1.0,
             throughput_gain=1.0,
             vram_savings=0.0,

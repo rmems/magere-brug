@@ -19,7 +19,7 @@ class SnnMetricOverlay:
 
 @dataclass(frozen=True)
 class MetricsSummary:
-    accuracy: float
+    accuracy: float | None
     perplexity: float
     throughput: float
     latency_ms: float
@@ -92,7 +92,7 @@ class MetricsAccumulator:
         self._token_count += len(values)
 
     def summary(self, total_time_s: float, vram_gb: float) -> MetricsSummary:
-        accuracy = self._correct / self._scored if self._scored else 0.0
+        accuracy = self._correct / self._scored if self._scored else None
         if self._lm_tokens:
             perplexity = math.exp(-self._lm_logprob_sum / self._lm_tokens)
         elif self._scored:

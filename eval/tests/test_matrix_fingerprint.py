@@ -119,7 +119,8 @@ def test_drift_emits_concise_compatibility_warning() -> None:
     assert "repository.commit" in joined
     markdown = render_matrix_markdown(report)
     assert "WARNING: environment fingerprints differ" in markdown
-    assert "silently" not in markdown.lower() or "not be pooled" in markdown
+    assert "Runs will not be pooled as comparable." in markdown
+    assert "Runs will be pooled" not in markdown
 
 
 def test_aggregate_references_digests_not_just_inline_fingerprints() -> None:

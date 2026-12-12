@@ -6,8 +6,8 @@ exclude_paths:
   - AGENTS.md
   - CLAUDE.md
 
-# The generated Python lockfile is dependency data. Leave dependency scans enabled.
+# Skip only the Lizard source length check for the generated dependency lockfile.
 engines:
-  metric:
+  lizard:
     exclude_paths:
       - "eval/uv.lock"

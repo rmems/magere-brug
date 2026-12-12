@@ -11,6 +11,7 @@ from typing import Any, Protocol, assert_never
 
 from benchmarks.jsonio import ensure_dir, write_json
 from benchmarks.runner import run_benchmarks_from_config
+from magere_eval import matrix_reports
 from magere_eval.matrix import (
     PROGRESS_FILENAME,
     PROGRESS_VERSION,
@@ -30,11 +31,12 @@ from magere_eval.matrix import (
     validate_cell_progress,
 )
 from magere_eval.matrix_reports import (
-    SUPPORTED_REPORT_FORMATS as SUPPORTED_REPORT_FORMATS,
     MatrixReport,
     validate_formats,
     write_matrix_reports,
 )
+
+SUPPORTED_REPORT_FORMATS = matrix_reports.SUPPORTED_REPORT_FORMATS
 
 
 class CellExecutor(Protocol):

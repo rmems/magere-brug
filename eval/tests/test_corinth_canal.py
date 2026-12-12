@@ -113,6 +113,15 @@ def test_partial_run_directory_skips_missing_files(tmp_path: Path) -> None:
     assert "run_manifest.json" in run.skipped
 
 
+def test_header_only_csv_has_zero_rows_while_missing_csv_is_unknown(tmp_path: Path) -> None:
+    (tmp_path / "summary.json").write_text('{"run_id": "empty"}', encoding="utf-8")
+    assert load_corinth_canal(tmp_path).latent_rows is None
+    (tmp_path / CANONICAL_LATENT_CSV).write_text("timestamp_ms,routing_entropy\n", encoding="utf-8")
+    run = load_corinth_canal(tmp_path)
+    assert run.latent_rows == 0
+    assert run.routing_entropy is None
+
+
 def test_malformed_sibling_does_not_discard_csv(tmp_path: Path) -> None:
     (tmp_path / "latent_telemetry.csv").write_text(
         (RUN_DIR / "latent_telemetry.csv").read_text(encoding="utf-8"),
@@ -141,7 +150,7 @@ def test_metrics_accumulator_maps_snn_overlay() -> None:
         )
     )
     summary = accumulator.summary(total_time_s=1.0, vram_gb=14.0)
-    assert summary.accuracy == pytest.approx(0.0)
+    assert summary.accuracy is None
     assert summary.firing_rate == pytest.approx(7.3875)
     assert summary.membrane_dv_dt == pytest.approx(0.4375)
     assert summary.spike_density == pytest.approx(0.3078)

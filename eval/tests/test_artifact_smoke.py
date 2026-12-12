@@ -40,6 +40,26 @@ def test_select_artifact_prefers_existing_generated_awq() -> None:
         assert selection.quantization_name == "awq"
 
 
+def test_generated_container_and_quantization_method_are_distinct(tmp_path: Path) -> None:
+    artifact = tmp_path / "model.safetensors"
+    artifact.write_bytes(b"fixture")
+    path = tmp_path / "manifest.json"
+    _write_json(path, {
+        "model_name": "awq-demo",
+        "source_artifact": {"format": "gguf", "path": "source.gguf"},
+        "generated_artifacts": [{
+            "format": "safetensors",
+            "quantization_method": "awq",
+            "status": "success",
+            "path": artifact.name,
+        }],
+    })
+    result = run_artifact_smoke(path, tmp_path / "reports", ["json"])["result"]
+    assert result["status"] == "success"
+    assert result["generated_format"] == "safetensors"
+    assert result["quantization"] == "awq"
+
+
 def test_select_artifact_falls_back_to_source_hf() -> None:
     manifest = load_manifest_from_string(
         json.dumps(

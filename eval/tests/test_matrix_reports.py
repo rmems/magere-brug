@@ -12,6 +12,7 @@ from magere_eval.matrix import (
     CellOutcome,
     CellStatus,
     MatrixCell,
+    MatrixError,
     MatrixModelSpec,
     comparison_metrics,
     family_aggregates,
@@ -19,6 +20,7 @@ from magere_eval.matrix import (
     ratio,
     relative_drop,
 )
+from magere_eval.matrix_reports import write_matrix_reports
 from magere_eval.matrix_runner import build_matrix_report
 from tests.matrix_fixtures import RecordingExecutor, make_runner, mini_config
 
@@ -142,6 +144,13 @@ def test_comparison_without_baseline_is_null() -> None:
     assert metrics.compression_ratio is None
 
 
+def test_family_accuracy_excludes_unscored_datasets_but_counts_real_zeroes() -> None:
+    shared = {"family": "olmoe", "model": "a", "status": "completed", "quantization": "fp16"}
+    rows = [{**shared, "accuracy": value} for value in (None, 0.0, 0.8)]
+    grouped = family_aggregates(rows, baseline_quantization="fp16")
+    assert grouped[0]["mean_accuracy"] == pytest.approx(0.4)
+
+
 def test_family_aggregates_ignore_failed_rows() -> None:
     rows = [
         {
@@ -169,6 +178,15 @@ def test_family_aggregates_ignore_failed_rows() -> None:
     assert len(grouped) == 1
     assert grouped[0]["cell_count"] == 1
     assert grouped[0]["mean_relative_accuracy_drop"] == pytest.approx(0.1)
+
+
+def test_empty_matrix_csv_request_leaves_no_partial_json(tmp_path: Path) -> None:
+    matrix = load_experiment_matrix(mini_config(tmp_path))
+    report = build_matrix_report(matrix, [], run_id="empty")
+    output = tmp_path / "reports"
+    with pytest.raises(MatrixError, match="no matrix cells"):
+        write_matrix_reports(report, output, ["json", "csv"])
+    assert not output.exists()
 
 
 def test_build_matrix_report_counts_failed_cells(tmp_path: Path) -> None:

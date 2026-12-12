@@ -62,7 +62,7 @@ def _success_generated_selection(
         status="success",
         source_format=src,
         runtime_format=f"generated_{artifact.format.value}",
-        quantization_name=artifact.format.value,
+        quantization_name=artifact.quantization_method or artifact.format.value,
         generated_format=artifact.format.value,
         artifact_path=str(resolved),
     )

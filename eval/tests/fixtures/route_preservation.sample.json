@@ -2,7 +2,7 @@
   "model_family": "grok-1",
   "produced_by": "fixture route-preservation",
   "certification": {
-    "certified": true,
+    "certified": false,
     "basis": "fixture"
   },
   "pilot": {

@@ -164,6 +164,11 @@ SCHEMA_VERSION_KEYS = ("peira_import_schema", "schema_version")
 _PRERENAME_SCHEMA_VERSION_KEY = "combine_import_schema"
 
 
+def is_supported_schema_version(version: object) -> bool:
+    """JSON booleans are not version numbers, even though True equals 1."""
+    return not isinstance(version, bool) and version in _SUPPORTED_SCHEMA_VERSIONS
+
+
 def declared_schema_version(raw: dict[str, Any]) -> Any:
     """Return the first non-null declared version under ``SCHEMA_VERSION_KEYS``.
 
@@ -178,7 +183,7 @@ def declared_schema_version(raw: dict[str, Any]) -> Any:
     """
     if _PRERENAME_SCHEMA_VERSION_KEY in raw:
         prerename = raw[_PRERENAME_SCHEMA_VERSION_KEY]
-        if prerename not in _SUPPORTED_SCHEMA_VERSIONS:
+        if not is_supported_schema_version(prerename):
             return prerename
     return next(
         (raw[key] for key in SCHEMA_VERSION_KEYS if raw.get(key) is not None),
@@ -189,7 +194,7 @@ def declared_schema_version(raw: dict[str, Any]) -> Any:
 def _require_schema_version(raw: dict[str, Any]) -> None:
     """Accept missing version as v1; reject unknown or null declared versions."""
     ver = declared_schema_version(raw)
-    if ver not in _SUPPORTED_SCHEMA_VERSIONS:
+    if not is_supported_schema_version(ver):
         raise ExperimentImportError(f"unsupported peira_import_schema version: {ver!r}")
 
 

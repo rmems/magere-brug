@@ -283,6 +283,8 @@ def run_benchmarks_from_config(
     config_base_path: Path,
 ) -> tuple[RunMetadata, list[DatasetResult]]:
     """Run a benchmark from an in-memory config (used by the matrix runner)."""
+    if not config.get("datasets"):
+        raise ValueError("benchmark requires at least one dataset")
     run_name = config.get("run_name", "benchmark-run")
     seed = seed_override if seed_override is not None else config.get("seed", 0)
     metadata, corinth = _attach_telemetry(

@@ -107,6 +107,7 @@ def test_journal_cell_uses_language_model_corpus_scoring(monkeypatch) -> None:
     )
 
     assert adapter.calls == ["first \nsecond"]
+    assert payload["metrics"]["accuracy"] is None
     assert payload["metrics"]["perplexity"] == pytest.approx(2.718281828459045)
 
 

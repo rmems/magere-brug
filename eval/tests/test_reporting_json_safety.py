@@ -161,11 +161,21 @@ def test_standalone_telemetry_artifact_is_valid_json(tmp_path: Path) -> None:
     assert payload["vram_bandwidth_gbps"] is None
 
 
+def test_empty_dataset_list_is_rejected_before_any_reports(tmp_path: Path) -> None:
+    from benchmarks.runner import run_benchmarks_from_config
+
+    with pytest.raises(ValueError, match="at least one dataset"):
+        run_benchmarks_from_config(
+            {"datasets": []}, tmp_path, ["json", "csv"], config_base_path=tmp_path
+        )
+    assert not list(tmp_path.iterdir())
+
+
 def test_benchmark_run_writes_no_invalid_json_anywhere(tmp_path: Path) -> None:
     """Every JSON file a run produces must parse strictly, telemetry included."""
     from benchmarks.runner import run_benchmarks
 
-    config = Path("configs/benchmark.sample.json")
+    config = FIXTURES.parents[1] / "configs" / "benchmark.sample.json"
     run_benchmarks(config, tmp_path, ["json", "csv"], 42)
 
     written = sorted(tmp_path.rglob("*.json"))

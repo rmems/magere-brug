@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from magere_eval.experiment_import import declared_schema_version
-from magere_eval.legacy_schema import EXPERIMENT_METRICS, EXPERIMENT_SCHEMAS, SUPPORTED_VERSIONS
+from magere_eval.experiment_import import declared_schema_version, is_supported_schema_version
+from magere_eval.legacy_schema import EXPERIMENT_METRICS, EXPERIMENT_SCHEMAS
 from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric
 
 
@@ -29,7 +29,7 @@ def require_legacy_metadata(raw: dict[str, Any]) -> None:
 
 def _require_normalized_schema(raw: dict[str, Any], path: Path) -> None:
     version = declared_schema_version(raw)
-    if version not in SUPPORTED_VERSIONS:
+    if not is_supported_schema_version(version):
         raise ValueError(f"{path}: unsupported legacy schema_version {version!r}")
     run = raw.get("run") or {}
     if not isinstance(run, dict) or run.get("schema") not in EXPERIMENT_SCHEMAS:

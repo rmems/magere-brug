@@ -1,6 +1,6 @@
 """Rendering inputs, not a qualification engine or an evaluator (#45/#49).
 
-Prepared summaries retain upstream definitions and intervals. Legacy GOZ1
+Prepared summaries retain upstream definitions and intervals. Legacy quantization
 observations use the existing importer and are explicitly unqualified.
 """
 

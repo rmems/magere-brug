@@ -1,54 +1,75 @@
 # Quantization evaluation
 
-This Python project rehosts the quantization lanes from
-[Peira's migration](https://github.com/rmems/peira/issues/72). It runs independently
-of Peira. The source and fixtures moved from Peira commit
-[`767f68b`](https://github.com/rmems/peira/commit/767f68b) under Apache-2.0.
-Archived report and journal schema identifiers remain readable under their
-original names. The Rust CLI still owns artifact production and registration.
+Run these examples from `eval/` with Python 3.14 and uv. They use bundled
+fixtures. Use Linux or WSL for matrix runs because the resume journal uses
+POSIX file locks.
 
-| Lane | Implementation |
-| --- | --- |
-| Manifest ingestion | Python loader for native manifests, recipe handoffs, and legacy JSON/YAML eval manifests |
-| GOZ1 and SAAQ | Python header smoke, experiment importer, control/treatment comparison, and Corinth-Canal telemetry reader |
-| Matrix campaigns | Python campaign runner with existing progress and resumable journal modes |
-| MoE/SNN report fields | Python CSV and JSON writers and headless plotting |
-
-Run from `eval/` with Python 3.14 and uv. Use Linux for the matrix command,
-whose journal requires POSIX file locking. The commands below use bundled fixtures and run
-without model weights.
+## Compare a quantized model with its control
 
 ```bash
-uv sync --frozen --extra plots
-bash scripts/run_smoke_benchmark.sh configs/manifests/safetensors_hf.sample.json
-uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json
-uv run --frozen python scripts/import_goz_experiment.py --input tests/fixtures/goz_multiblock_metrics.sample.json
-uv run --frozen --extra plots python scripts/plot_reports.py --input tests/fixtures/goz_multiblock_metrics.sample.json
+input=tests/fixtures/multiblock_metrics.sample.json
+uv run --frozen python scripts/import_experiment.py --input "$input"
+uv run --frozen python scripts/compare_runs.py --input "$input"
+uv run --frozen --extra plots python scripts/plot_reports.py --input "$input"
 ```
 
-For journal runs, set the seed and selected datasets in the config. For classic
-matrix runs, use `--fresh` once if the saved progress predates local dataset
-fingerprinting, or whenever the dataset contents change.
+The importer accepts block measurements in `chain.per_block` or a routing
+report with `pilot` and `summary`. It writes JSON and CSV under `reports/`.
+Use [the multiblock fixture](tests/fixtures/multiblock_metrics.sample.json)
+and [the routing fixture](tests/fixtures/route_preservation.sample.json) as
+input examples. Supply `model_family` when known. Missing model information
+and unreported metrics remain unset.
 
-To check a local artifact, pass a native Magere-Brug manifest or the handoff
-file emitted by `magere recipe apply` as the first argument to
-`scripts/run_smoke_benchmark.sh`. New recipes use `handoff.quantization_eval`.
-Existing recipes using `handoff.combine_for_ai` and earlier handoff files with
-the legacy schema identifier still load. Keep the emitted `handoff/` and
-`manifests/` directories together. Handoffs with relative artifact paths
-need the original manifest location recorded by the new emitter. Use the
-original manifest directly when an older handoff cannot resolve a relative path.
+The comparison command reads raw JSON or a normalized import. It pairs
+`fp16_control` with `expert_only` by block and reports treatment minus
+control. Set `--baseline-arm` and `--treatment-arm` for other names. The
+control carries no quantized artifact metadata. Use `--no-plots` with the
+plotting command to generate summaries without Matplotlib.
 
-GOZ1 smoke checks the pack header in the layout declared by the manifest.
-Missing packs and invalid headers fail the check for successful builds. The check
-does not inspect tensor payloads. Imported observations and
-mock campaign results remain labeled with their provenance. Measured inference
-and qualification are tracked in the Magere-Brug evaluation roadmap.
+## Check an artifact
+
+```bash
+bash scripts/run_smoke_benchmark.sh configs/manifests/safetensors_hf.sample.json
+```
+
+The first argument can be a native model manifest, a JSON or YAML evaluation
+manifest, or a [registration handoff](../docs/ARCHITECTURE.md#registration-and-handoffs).
+The sample supplies a Hugging Face repository ID. No weights are downloaded.
+A generated artifact marked successful or partial needs a local file. If
+none of those files exists, the check fails even when the original source is
+available. Planned outputs allow a source check. Binary outputs receive a metadata
+check only because they have no mock profile.
+
+Smoke verifies metadata and availability. The mock adapter computes any
+reported perplexity. The evidence record marks hardware and inference
+measurements unavailable or unsupported.
+
+## Run a matrix
+
+```bash
+uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json --output-dir reports/journal
+uv run --frozen python scripts/run_matrix.py --config configs/matrix/corinth_canal.sample.toml --output-dir reports/classic
+```
+
+Use separate `--output-dir` paths for independent campaigns. For journal
+runs set the seed and selected datasets. For classic runs, use `--fresh`
+when dataset contents change or saved progress predates fingerprinting.
+The larger JSON and TOML examples describe the same 21 mock cells across
+six model families.
+
+## Compatibility and tests
+
+The evaluation tools originated in [Peira](https://github.com/rmems/peira/commit/767f68b)
+under Apache-2.0 and run independently. The importer writes
+`magere_eval.multiblock_metrics.v1` and `magere_eval.route_preservation.v1`.
+Reimport raw measurements to regenerate normalized reports with these schema
+identifiers. Existing matrix journals retain their schema identifiers.
 
 ```bash
 uv run --frozen --extra plots ruff check .
 uv run --frozen --extra plots pytest -q
 ```
 
-The CI job builds `magere` and sets `MAGERE_EVAL_TEST_RUST=1` so the Python
-suite also exercises the actual recipe-to-smoke handoff.
+To exercise the Rust producer and Python reader together, first build
+`cargo build --locked --bin magere` at the repository root. Set
+`MAGERE_EVAL_TEST_RUST=1` for pytest as CI does.

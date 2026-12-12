@@ -44,26 +44,23 @@ class RecordingExecutor:
         self.calls.append(cell.cell_id)
         if cell.cell_id in self.fail_on and self.calls.count(cell.cell_id) == 1:
             raise RuntimeError(f"injected failure for {cell.cell_id}")
-        bits = {"fp16": 16, "awq": 4, "gptq": 4, "saaq": 2, "ternary": 2}[cell.quantization]
+        bits = {"fp16": 16, "awq": 4, "gptq": 4, "ternary": 2}[cell.quantization]
         accuracy = {
             "fp16": 0.90,
             "awq": 0.85,
             "gptq": 0.84,
-            "saaq": 0.81,
             "ternary": 0.80,
         }[cell.quantization]
         throughput = {
             "fp16": 100.0,
             "awq": 150.0,
             "gptq": 140.0,
-            "saaq": 200.0,
             "ternary": 180.0,
         }[cell.quantization]
         vram = {
             "fp16": 14.0,
             "awq": 10.5,
             "gptq": 11.0,
-            "saaq": 5.5,
             "ternary": 6.0,
         }[cell.quantization]
         return CellOutcome(
@@ -137,13 +134,14 @@ def _mini_config(
     return path
 
 
-def test_sample_json_expands_to_22_corinth_canal_cells() -> None:
+def test_sample_json_expands_to_21_corinth_canal_cells() -> None:
     matrix = load_experiment_matrix(SAMPLE_JSON)
-    assert len(matrix.cells) == 22
+    assert len(matrix.cells) == 21
     families = {cell.model.family for cell in matrix.cells}
     assert families == set(CORINTH_CANAL_FAMILIES)
     models = {cell.model.name for cell in matrix.cells}
     assert len(models) == 6
+    assert {c.quantization for c in matrix.cells if c.model.family == "zaya"} == {"fp16", "ternary"}
     assert matrix.baseline_quantization == "fp16"
 
 
@@ -153,7 +151,7 @@ def test_sample_toml_matches_json_lineup() -> None:
     json_ids = {cell.cell_id for cell in json_matrix.cells}
     toml_ids = {cell.cell_id for cell in toml_matrix.cells}
     assert json_ids == toml_ids
-    assert len(toml_ids) == 22
+    assert len(toml_ids) == 21
 
 
 def test_cartesian_product_models_quants_datasets(tmp_path: Path) -> None:
@@ -168,7 +166,7 @@ def test_cartesian_product_models_quants_datasets(tmp_path: Path) -> None:
             {"name": "m1", "family": "olmoe"},
             {"name": "m2", "family": "zaya"},
         ],
-        "quantization": ["fp16", "saaq"],
+        "quantization": ["fp16", "ternary"],
         "datasets": [
             {"name": "lambada", "source": "jsonl", "path": str(dataset_a)},
             {"name": "piqa", "source": "jsonl", "path": str(dataset_b)},
@@ -181,7 +179,7 @@ def test_cartesian_product_models_quants_datasets(tmp_path: Path) -> None:
         (cell.model.name, cell.quantization, cell.dataset.name) for cell in matrix.cells
     }
     assert ("m1", "fp16", "lambada") in combos
-    assert ("m2", "saaq", "piqa") in combos
+    assert ("m2", "ternary", "piqa") in combos
 
 
 def test_per_model_and_quant_filtering(tmp_path: Path) -> None:
@@ -372,7 +370,7 @@ def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
     path = _mini_config(
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
-        quantization=["fp16", "saaq"],
+        quantization=["fp16", "ternary"],
     )
     matrix = load_experiment_matrix(path)
     output = tmp_path / "out"
@@ -394,7 +392,7 @@ def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
     assert md_path.exists()
     payload = json.loads(json_path.read_text(encoding="utf-8"))
     assert payload["matrix"]["cell_count"] == 2
-    assert {row["quantization"] for row in payload["cells"]} == {"fp16", "saaq"}
+    assert {row["quantization"] for row in payload["cells"]} == {"fp16", "ternary"}
     markdown = md_path.read_text(encoding="utf-8")
     assert "Side-by-side cells" in markdown
     assert "Family aggregates" in markdown
@@ -406,7 +404,7 @@ def test_end_to_end_with_mock_model_adapter(tmp_path: Path) -> None:
     path = _mini_config(
         tmp_path,
         models=[{"name": "toy-olmoe", "family": "olmoe", "backend": "mock"}],
-        quantization=["fp16", "saaq"],
+        quantization=["fp16", "ternary"],
     )
     matrix = load_experiment_matrix(path)
     output = tmp_path / "out"
@@ -424,11 +422,11 @@ def test_end_to_end_with_mock_model_adapter(tmp_path: Path) -> None:
     assert len(cell_dirs) == 2
     json_reports = list((output / "cells").glob("*/json/*.json"))
     assert len(json_reports) == 2
-    saaq = next(row for row in report.cells if row["quantization"] == "saaq")
+    ternary = next(row for row in report.cells if row["quantization"] == "ternary")
     fp16 = next(row for row in report.cells if row["quantization"] == "fp16")
-    assert saaq["compression_ratio"] == pytest.approx(16 / 2)
+    assert ternary["compression_ratio"] == pytest.approx(16 / 2)
     if fp16["accuracy"]:
-        assert saaq["relative_accuracy_drop"] is not None
+        assert ternary["relative_accuracy_drop"] is not None
 
 
 def test_sample_matrix_orchestrates_all_families(tmp_path: Path) -> None:
@@ -441,7 +439,7 @@ def test_sample_matrix_orchestrates_all_families(tmp_path: Path) -> None:
         resume=False,
         run_id="sprint",
     ).run()
-    assert report.completed == 22
+    assert report.completed == 21
     assert report.failed == 0
     assert {row["family"] for row in report.by_family} == set(CORINTH_CANAL_FAMILIES)
     assert (tmp_path / "out" / "matrix-progress.json").exists()
@@ -506,9 +504,9 @@ def test_comparison_without_baseline_is_null() -> None:
             family="olmoe",
             backend="mock",
             revision="local",
-            quantization=("saaq",),
+            quantization=("ternary",),
         ),
-        quantization="saaq",
+        quantization="ternary",
         dataset=DatasetSpec(name="lambada", source="jsonl"),
     )
     treatment = CellOutcome(
@@ -533,7 +531,7 @@ def test_family_aggregates_ignore_failed_rows() -> None:
             "family": "olmoe",
             "model": "a",
             "status": "completed",
-            "quantization": "saaq",
+            "quantization": "ternary",
             "accuracy": 0.8,
             "throughput": 10.0,
             "vram_gb": 5.0,
@@ -604,7 +602,7 @@ def test_fail_fast_skips_remaining_cells(tmp_path: Path) -> None:
     path = _mini_config(
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
-        quantization=["fp16", "awq", "saaq"],
+        quantization=["fp16", "awq", "ternary"],
     )
     matrix = load_experiment_matrix(path)
     fail_id = matrix.cells[0].cell_id

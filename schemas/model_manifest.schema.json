@@ -222,7 +222,7 @@
     },
     "generated_artifact": {
       "type": "object",
-      "description": "Generated artifact tracking (optional). GOZ1 is the hybrid packed-weight format produced by magere-grok-process (magic GOZ1, ternary + FP16).",
+      "description": "Optional quantized artifact and its provenance.",
       "required": [
         "format"
       ],
@@ -230,12 +230,11 @@
         "format": {
           "type": "string",
           "enum": [
-            "goz1",
             "gguf",
             "ternary",
             "binary"
           ],
-          "description": "Generated artifact format. Prefer goz1 for hybrid ternary packs."
+          "description": "Generated artifact format"
         },
         "status": {
           "type": "string",
@@ -257,7 +256,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295,
-          "description": "Format version (for goz1, must match GOZ1_VERSION, currently 1). Bounds match Rust u32."
+          "description": "Format version declared by the producer (u32)."
         },
         "checksum": {
           "type": "object",
@@ -323,7 +322,7 @@
         },
         "tensor_summary": {
           "type": "object",
-          "description": "Summary of tensors in a GOZ1 (or similar) pack",
+          "description": "Counts of tensors by precision",
           "properties": {
             "tensor_count": {
               "type": "integer",
@@ -363,57 +362,12 @@
               "path"
             ]
           }
-        },
-        {
-          "if": {
-            "properties": {
-              "format": {
-                "const": "goz1"
-              }
-            },
-            "required": [
-              "format"
-            ]
-          },
-          "then": {
-            "properties": {
-              "version": {
-                "const": 1
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "format": {
-                "const": "goz1"
-              },
-              "status": {
-                "const": "success"
-              }
-            },
-            "required": [
-              "format",
-              "status"
-            ]
-          },
-          "then": {
-            "required": [
-              "version"
-            ],
-            "properties": {
-              "version": {
-                "const": 1
-              }
-            }
-          }
         }
       ]
     },
     "quantization": {
       "type": "object",
-      "description": "Quantization parameters. Primary path is ternary packing to GOZ1 then SAAQ.",
+      "description": "Quantization parameters for this evaluation.",
       "properties": {
         "method": {
           "type": "string",
@@ -421,7 +375,6 @@
             "gguf",
             "ternary",
             "binary",
-            "saaq",
             "none"
           ],
           "description": "Quantization method (no AWQ/GPTQ on primary path)"
@@ -492,24 +445,6 @@
             }
           }
         },
-        "goz1": {
-          "type": "object",
-          "description": "GOZ1 packed weights from magere-grok-process",
-          "properties": {
-            "supported": {
-              "type": "boolean"
-            },
-            "status": {
-              "type": "string",
-              "enum": [
-                "proven",
-                "testing",
-                "planned",
-                "not_applicable"
-              ]
-            }
-          }
-        },
         "myelin_accelerator": {
           "type": "object",
           "properties": {
@@ -530,45 +465,12 @@
               "items": {
                 "type": "string"
               },
-              "description": "Supported kernel types (e.g., binary, ternary, saaq)"
+              "description": "Supported kernel types, such as binary and ternary"
             }
           }
         }
       },
       "additionalProperties": false
-    },
-    "saaq_experiment": {
-      "type": "object",
-      "description": "SAAQ (Spiking Adaptive Activity Quantization) experiment metadata",
-      "properties": {
-        "saaq_version": {
-          "type": "string",
-          "description": "SAAQ version/rule (e.g., saaq_v1_5, legacy)"
-        },
-        "telemetry_source": {
-          "type": "string",
-          "description": "Telemetry collection source"
-        },
-        "routing_entropy_metrics": {
-          "type": "object",
-          "description": "Routing entropy and expert utilization metrics",
-          "properties": {
-            "expert_utilization": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            "entropy_score": {
-              "type": "number"
-            },
-            "load_balance_score": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            }
-          }
-        }
-      }
     },
     "benchmark_linkage": {
       "type": "object",
@@ -600,16 +502,22 @@
     "properties": {
       "model": {
         "properties": {
-          "architecture": { "const": "moe" }
+          "architecture": {
+            "const": "moe"
+          }
         }
       }
     }
   },
   "then": {
-    "required": ["model"],
+    "required": [
+      "model"
+    ],
     "properties": {
       "model": {
-        "required": ["moe_layout"]
+        "required": [
+          "moe_layout"
+        ]
       }
     }
   },

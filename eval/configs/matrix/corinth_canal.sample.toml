@@ -1,51 +1,51 @@
 matrix_version = "1.0.0"
 matrix_name = "corinth-canal-vultr-sprint-toml"
-comment = "TOML twin of the JSON sample; same 22-cell Vultr sprint lineup."
+comment = "21 mock comparisons across six model families, including FP16 controls."
 seed = 1337
 baseline_quantization = "fp16"
-quantization = ["fp16", "awq", "gptq", "saaq"]
+quantization = ["fp16", "awq", "gptq", "ternary"]
 
 [[models]]
 name = "olmoe-1b-7b"
 family = "olmoe"
 backend = "mock"
 revision = "local"
-quantization = ["fp16", "awq", "gptq", "saaq"]
+quantization = ["fp16", "awq", "gptq", "ternary"]
 
 [[models]]
 name = "qwen3-moe-30b-a3b"
 family = "qwen3moe"
 backend = "mock"
 revision = "local"
-quantization = ["fp16", "awq", "gptq", "saaq"]
+quantization = ["fp16", "awq", "gptq", "ternary"]
 
 [[models]]
 name = "gemma4-9b"
 family = "gemma4"
 backend = "mock"
 revision = "local"
-quantization = ["fp16", "awq", "saaq"]
+quantization = ["fp16", "awq", "ternary"]
 
 [[models]]
 name = "deepseek2-lite"
 family = "deepseek2"
 backend = "mock"
 revision = "local"
-quantization = ["fp16", "awq", "gptq", "saaq"]
+quantization = ["fp16", "awq", "gptq", "ternary"]
 
 [[models]]
 name = "llama-moe-3b"
 family = "llamamoe"
 backend = "mock"
 revision = "local"
-quantization = ["fp16", "awq", "gptq", "saaq"]
+quantization = ["fp16", "awq", "gptq", "ternary"]
 
 [[models]]
 name = "zaya-1"
 family = "zaya"
 backend = "mock"
 revision = "local"
-quantization = ["fp16", "saaq", "ternary"]
+quantization = ["fp16", "ternary"]
 
 [[datasets]]
 name = "lambada"

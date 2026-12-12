@@ -1,12 +1,12 @@
-"""Validate normalized GOZ1 result arrays before they become records."""
+"""Validate normalized quantization result arrays before they become records."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from magere_eval.goz_import import declared_schema_version
-from magere_eval.legacy_schema import GOZ_METRICS, GOZ_SCHEMAS, SUPPORTED_VERSIONS
+from magere_eval.experiment_import import declared_schema_version
+from magere_eval.legacy_schema import EXPERIMENT_METRICS, EXPERIMENT_SCHEMAS, SUPPORTED_VERSIONS
 from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric
 
 
@@ -32,9 +32,9 @@ def _require_normalized_schema(raw: dict[str, Any], path: Path) -> None:
     if version not in SUPPORTED_VERSIONS:
         raise ValueError(f"{path}: unsupported legacy schema_version {version!r}")
     run = raw.get("run") or {}
-    if not isinstance(run, dict) or run.get("schema") not in GOZ_SCHEMAS:
+    if not isinstance(run, dict) or run.get("schema") not in EXPERIMENT_SCHEMAS:
         raise ValueError(
-            f"{path}: legacy report lacks a supported GOZ1 schema; "
+            f"{path}: legacy report lacks a supported quantization schema; "
             "prepare peira.plot-evidence.v1 summaries (do not promote mock presets)"
         )
 
@@ -63,6 +63,6 @@ def _require_block_index(row: dict[str, Any], path: Path, index: int) -> None:
 
 
 def _require_present_metrics(row: dict[str, Any], label: str) -> None:
-    for name in GOZ_METRICS:
+    for name in EXPERIMENT_METRICS:
         if name in row and row[name] is not None:
             require_finite_metric(row[name], f"{label}.{name}")

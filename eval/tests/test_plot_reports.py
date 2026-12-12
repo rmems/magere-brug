@@ -195,7 +195,7 @@ def test_missing_unknown_or_malformed_input_is_actionable(tmp_path):
         json.dumps(
             {
                 "peira_import_schema": 2,
-                "run": {"schema": "grok_ozempic.multiblock_metrics.v1"},
+                "run": {"schema": "magere_eval.multiblock_metrics.v1"},
                 "results": [],
             }
         )
@@ -206,7 +206,7 @@ def test_missing_unknown_or_malformed_input_is_actionable(tmp_path):
 
 def _normalized_archive(**extra):
     return {
-        "run": {"schema": "grok_ozempic.multiblock_metrics.v1"},
+        "run": {"schema": "magere_eval.multiblock_metrics.v1"},
         "results": [
             {"arm": "expert_only", "block_index": 0, "route_top1_agreement": 0.5}
         ],
@@ -257,11 +257,11 @@ def test_legacy_results_without_run_fail_without_traceback(tmp_path):
             report(path, tmp_path)
 
 
-def test_legacy_goz1_raw_and_import_reports_keep_route_and_residual_views(tmp_path):
-    from magere_eval.goz_import import import_goz_experiment, write_import_reports
+def test_legacy_quantization_raw_and_import_reports_keep_route_and_residual_views(tmp_path):
+    from magere_eval.experiment_import import import_experiment, write_import_reports
 
-    source = FIXTURES / "goz_multiblock_metrics.sample.json"
-    imported = import_goz_experiment(source)
+    source = FIXTURES / "multiblock_metrics.sample.json"
+    imported = import_experiment(source)
     legacy = write_import_reports(imported, tmp_path / "legacy", run_id="legacy")[
         "json"
     ]
@@ -286,7 +286,7 @@ def test_legacy_goz1_raw_and_import_reports_keep_route_and_residual_views(tmp_pa
 
 
 def test_legacy_route_threshold_failure_does_not_erase_observation(tmp_path):
-    written, payload = report(FIXTURES / "goz_route_preservation.sample.json", tmp_path)
+    written, payload = report(FIXTURES / "route_preservation.sample.json", tmp_path)
     route = next(
         m
         for m in payload["cohorts"][0]["metrics"]
@@ -302,9 +302,9 @@ def test_legacy_route_threshold_failure_does_not_erase_observation(tmp_path):
 
 
 def test_legacy_normalized_rows_from_different_origins_stay_separate(tmp_path):
-    from magere_eval.goz_import import import_goz_experiment
+    from magere_eval.experiment_import import import_experiment
 
-    imported = import_goz_experiment(FIXTURES / "goz_multiblock_metrics.sample.json")
+    imported = import_experiment(FIXTURES / "multiblock_metrics.sample.json")
     raw = imported.to_payload(run_id="mixed")
     raw["results"][1]["source_path"] = "another-experiment.json"
     source = tmp_path / "mixed.json"
@@ -312,13 +312,13 @@ def test_legacy_normalized_rows_from_different_origins_stay_separate(tmp_path):
     _, payload = report(source, tmp_path)
     assert len(payload["cohorts"]) == 2
     assert {c["context"]["source_path"] for c in payload["cohorts"]} == {
-        str(FIXTURES / "goz_multiblock_metrics.sample.json"),
+        str(FIXTURES / "multiblock_metrics.sample.json"),
         "another-experiment.json",
     }
 
 
 def test_legacy_explicit_v1_and_missing_arms_are_not_dropped(tmp_path):
-    raw = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     raw["schema_version"] = 1
     del raw["chain"]["per_block"][1]["expert_only"]
     raw["chain"]["blocks"].append(2)  # declared block never produced results
@@ -341,7 +341,7 @@ def test_legacy_explicit_v1_and_missing_arms_are_not_dropped(tmp_path):
 
 def test_empty_legacy_and_regeneration_cannot_leave_stale_csv(tmp_path):
     source = tmp_path / "legacy.json"
-    raw = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     source.write_text(json.dumps(raw))
     written, _ = report(source, tmp_path)
     assert written["csv"].exists()
@@ -375,7 +375,7 @@ def test_csv_preserves_source_hash_and_raw_references(tmp_path):
 
 
 def test_malformed_legacy_blocks_are_rejected_not_silently_removed(tmp_path):
-    raw = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     raw["chain"]["per_block"].append(None)
     source = tmp_path / "malformed.json"
     source.write_text(json.dumps(raw))
@@ -407,7 +407,7 @@ def test_duplicate_incomplete_observations_are_rejected(tmp_path):
 
 
 def test_failed_legacy_arm_never_becomes_successful_observation(tmp_path):
-    raw = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     raw["chain"]["per_block"][1]["expert_only"]["status"] = "failed"
     raw["chain"]["per_block"][1]["fp16_control"]["status"] = "ok"
     del raw["chain"]["per_block"][1]["fp16_control"]["expert_load_js_bits"]
@@ -473,7 +473,7 @@ def test_prepared_interval_outside_estimate_preserves_confidence_precision(tmp_p
 def _normalized(rows):
     return {
         "peira_import_schema": 1,
-        "run": {"schema": "grok_ozempic.multiblock_metrics.v1"},
+        "run": {"schema": "magere_eval.multiblock_metrics.v1"},
         "results": rows,
     }
 
@@ -587,13 +587,13 @@ def test_malformed_legacy_metric_is_rejected_not_missing(tmp_path):
     assert route["observations"][0]["status"] == "missing"
 
 
-def test_malformed_raw_goz_metric_and_bool_block_are_rejected(tmp_path):
-    raw = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
+def test_malformed_raw_experiment_metric_and_bool_block_are_rejected(tmp_path):
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     raw["chain"]["per_block"][0]["expert_only"]["router_top1_agreement"] = "bad"
     path = _write_raw(tmp_path, "bad-raw.json", raw)
     with pytest.raises(ValueError, match="router_top1_agreement"):
         report(path, tmp_path)
-    raw = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     raw["chain"]["blocks"] = [True, 1]
     path = _write_raw(tmp_path, "bool-block.json", raw)
     with pytest.raises(ValueError, match="nonnegative"):
@@ -601,7 +601,7 @@ def test_malformed_raw_goz_metric_and_bool_block_are_rejected(tmp_path):
 
 
 def test_malformed_route_observation_is_rejected(tmp_path):
-    raw = json.loads((FIXTURES / "goz_route_preservation.sample.json").read_text())
+    raw = json.loads((FIXTURES / "route_preservation.sample.json").read_text())
     raw["summary"][0]["observed"] = "bad"
     path = _write_raw(tmp_path, "bad-route.json", raw)
     with pytest.raises(ValueError, match="router_top1_agreement"):
@@ -627,9 +627,9 @@ def test_non_finite_legacy_metric_is_rejected(tmp_path):
 
 
 def test_source_path_label_is_not_opened(tmp_path):
-    from magere_eval.goz_import import import_goz_experiment
+    from magere_eval.experiment_import import import_experiment
 
-    imported = import_goz_experiment(FIXTURES / "goz_multiblock_metrics.sample.json")
+    imported = import_experiment(FIXTURES / "multiblock_metrics.sample.json")
     raw = imported.to_payload(run_id="label")
     raw["results"][0]["source_path"] = "![x](https://evil.example/passwd.png)"
     path = _write_raw(tmp_path, "labeled.json", raw)

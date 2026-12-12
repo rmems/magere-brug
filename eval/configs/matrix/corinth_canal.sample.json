@@ -1,52 +1,52 @@
 {
   "matrix_version": "1.0.0",
   "matrix_name": "corinth-canal-vultr-sprint",
-  "comment": "22 model×quant cells from corinth-canal's Vultr sprint lineup (OLMoE, Qwen3Moe, Gemma4, DeepSeek2, LlamaMoe, Zaya). Mock backend keeps the harness decoupled from kernels; swap backend/revision when running against real artifacts.",
+  "comment": "21 mock comparisons across six model families, including FP16 controls.",
   "seed": 1337,
   "baseline_quantization": "fp16",
-  "quantization": ["fp16", "awq", "gptq", "saaq"],
+  "quantization": ["fp16", "awq", "gptq", "ternary"],
   "models": [
     {
       "name": "olmoe-1b-7b",
       "family": "olmoe",
       "backend": "mock",
       "revision": "local",
-      "quantization": ["fp16", "awq", "gptq", "saaq"]
+      "quantization": ["fp16", "awq", "gptq", "ternary"]
     },
     {
       "name": "qwen3-moe-30b-a3b",
       "family": "qwen3moe",
       "backend": "mock",
       "revision": "local",
-      "quantization": ["fp16", "awq", "gptq", "saaq"]
+      "quantization": ["fp16", "awq", "gptq", "ternary"]
     },
     {
       "name": "gemma4-9b",
       "family": "gemma4",
       "backend": "mock",
       "revision": "local",
-      "quantization": ["fp16", "awq", "saaq"]
+      "quantization": ["fp16", "awq", "ternary"]
     },
     {
       "name": "deepseek2-lite",
       "family": "deepseek2",
       "backend": "mock",
       "revision": "local",
-      "quantization": ["fp16", "awq", "gptq", "saaq"]
+      "quantization": ["fp16", "awq", "gptq", "ternary"]
     },
     {
       "name": "llama-moe-3b",
       "family": "llamamoe",
       "backend": "mock",
       "revision": "local",
-      "quantization": ["fp16", "awq", "gptq", "saaq"]
+      "quantization": ["fp16", "awq", "gptq", "ternary"]
     },
     {
       "name": "zaya-1",
       "family": "zaya",
       "backend": "mock",
       "revision": "local",
-      "quantization": ["fp16", "saaq", "ternary"]
+      "quantization": ["fp16", "ternary"]
     }
   ],
   "datasets": [

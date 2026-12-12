@@ -209,7 +209,7 @@ def _load_upstream_telemetry(
 ) -> tuple[TelemetrySnapshot, CorinthCanalArtifact | None]:
     """Load optional upstream telemetry artifacts referenced by the config or CLI.
 
-    Missing SAAQ / myelin files are skipped so a GOZ1-only run still completes.
+    Missing upstream telemetry leaves the corresponding metrics unavailable.
     """
     corinth = None
     myelin = None
@@ -358,7 +358,7 @@ def _evaluate_dataset(
     scoped = scoped_seed(ctx.seed, adapter.spec.name, dataset.spec.name)
     accumulator = MetricsAccumulator()
     if ctx.corinth is not None:
-        accumulator.apply_saaq(ctx.corinth.to_saaq_overlay())
+        accumulator.apply_snn(ctx.corinth.to_snn_overlay())
     language_modeling = _language_modeling(dataset)
     if language_modeling and dataset.records:
         prediction = language_model_corpus_prediction(adapter, dataset.records)
@@ -397,6 +397,28 @@ def _evaluate_dataset(
     )
 
 
+def _dataset_row(result: DatasetResult) -> dict[str, Any]:
+    return {
+        "dataset": result.dataset,
+        "split": result.split,
+        "sample_count": result.sample_count,
+        "dataset_upstream_license": result.dataset_upstream_license,
+        "dataset_license_scope": result.dataset_license_scope,
+        "dataset_source_uri": result.dataset_source_uri,
+        "dataset_resolved_revision": result.dataset_resolved_revision,
+        "dataset_cache_key": result.dataset_cache_key,
+        "dataset_load_source": result.dataset_load_source,
+        "dataset_fallback": result.dataset_fallback,
+        "dataset_hf_error": result.dataset_hf_error,
+        "quantization": result.quantization.name,
+        "precision": result.quantization.precision,
+        "quantization_format": result.quantization.format,
+        "quantization_bits": result.quantization.bits,
+        **metrics_to_row(result.metrics),
+        **telemetry_to_row(result.telemetry),
+    }
+
+
 def write_reports(
     output_dir: Path,
     formats: list[str],
@@ -404,54 +426,32 @@ def write_reports(
     model_spec: ModelSpec,
     results: list[DatasetResult],
 ) -> None:
-    rows = []
-    for result in results:
-        row = {
-            "run_id": metadata.run_id,
-            "run_name": metadata.run_name,
-            "seed": metadata.seed,
-            "git_commit": metadata.git_commit,
-            "git_branch": metadata.git_branch,
-            "host": metadata.host,
-            "os": metadata.os,
-            "cpu": metadata.cpu,
-            "cpu_count": metadata.cpu_count,
-            "timestamp": metadata.timestamp,
+    run_fields = {
+        "run_id": metadata.run_id,
+        "run_name": metadata.run_name,
+        "seed": metadata.seed,
+        "git_commit": metadata.git_commit,
+        "git_branch": metadata.git_branch,
+        "host": metadata.host,
+        "os": metadata.os,
+        "cpu": metadata.cpu,
+        "cpu_count": metadata.cpu_count,
+        "timestamp": metadata.timestamp,
+    }
+    rows = [
+        {
+            **run_fields,
             "model_name": model_spec.name,
             "model_backend": model_spec.backend,
             "model_revision": model_spec.revision,
-            "dataset": result.dataset,
-            "split": result.split,
-            "sample_count": result.sample_count,
-            "dataset_upstream_license": result.dataset_upstream_license,
-            "dataset_license_scope": result.dataset_license_scope,
-            "dataset_source_uri": result.dataset_source_uri,
-            "dataset_resolved_revision": result.dataset_resolved_revision,
-            "dataset_cache_key": result.dataset_cache_key,
-            "dataset_load_source": result.dataset_load_source,
-            "dataset_fallback": result.dataset_fallback,
-            "dataset_hf_error": result.dataset_hf_error,
-            "quantization": result.quantization.name,
-            "precision": result.quantization.precision,
-            "quantization_format": result.quantization.format,
-            "quantization_bits": result.quantization.bits,
-            **metrics_to_row(result.metrics),
-            **telemetry_to_row(result.telemetry),
+            **_dataset_row(result),
         }
-        rows.append(row)
+        for result in results
+    ]
 
     payload = {
         "run": {
-            "run_id": metadata.run_id,
-            "run_name": metadata.run_name,
-            "seed": metadata.seed,
-            "git_commit": metadata.git_commit,
-            "git_branch": metadata.git_branch,
-            "host": metadata.host,
-            "os": metadata.os,
-            "cpu": metadata.cpu,
-            "cpu_count": metadata.cpu_count,
-            "timestamp": metadata.timestamp,
+            **run_fields,
             "model": {
                 "name": model_spec.name,
                 "backend": model_spec.backend,

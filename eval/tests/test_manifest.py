@@ -232,13 +232,13 @@ def test_benchmark_linkage_peira_keys_take_precedence() -> None:
     assert m.benchmark_linkage.peira_run_id == "run-new"
 
 
-def test_goz1_sample_manifest_linkage_uses_current_keys() -> None:
+def test_gguf_sample_manifest_linkage_uses_current_keys() -> None:
     """The sample's linkage keys must be real BenchmarkLinkage fields."""
     path = (
         Path(__file__).resolve().parents[1]
         / "configs"
         / "manifests"
-        / "goz1.sample.json"
+        / "gguf.sample.json"
     )
     manifest = load_manifest(path)
     linkage = manifest.benchmark_linkage

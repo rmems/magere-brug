@@ -168,7 +168,7 @@ pub struct ModelOutput {
 
 // ── Cloud model metadata ──────────────────────────────────────────────────
 
-/// Execution target for a model in the SAAQ lineup.
+/// Execution target for a model under evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelTarget {

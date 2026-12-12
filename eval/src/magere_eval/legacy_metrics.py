@@ -1,12 +1,12 @@
-"""Build unqualified rendering records from normalized GOZ1 rows."""
+"""Build unqualified rendering records from normalized quantization rows."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from magere_eval.goz_import import SCHEMA_MULTIBLOCK_V1
-from magere_eval.legacy_schema import GATE_ALIASES, GOZ_METRICS
+from magere_eval.experiment_import import SCHEMA_MULTIBLOCK_V1
+from magere_eval.legacy_schema import GATE_ALIASES, EXPERIMENT_METRICS
 from magere_eval.legacy_values import require_finite_metric
 from magere_eval.report_models import CONTEXT_KEYS, EvidenceRecord, PreparedMetric
 
@@ -87,7 +87,7 @@ def _legacy_metrics(row: dict[str, Any], raw: dict[str, Any]) -> list[PreparedMe
         "statuses": _status_lookup(raw),
         "execution_status": row.get("status"),
     }
-    return [_one_metric(row, name, spec, prepared) for name, spec in GOZ_METRICS.items()]
+    return [_one_metric(row, name, spec, prepared) for name, spec in EXPERIMENT_METRICS.items()]
 
 
 def _status_lookup(raw: dict[str, Any]) -> dict[Any, Any]:

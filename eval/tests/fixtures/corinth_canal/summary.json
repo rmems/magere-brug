@@ -1,12 +1,11 @@
 {
-  "run_id": "saaq-lambda-001",
+  "run_id": "snn-telemetry-001",
   "run_tag": "fixture",
   "model_slug": "olmoe_baseline",
   "model_family": "Olmoe",
   "telemetry_source": "synthetic",
   "repeat_idx": 0,
   "repeat_count": 1,
-  "saaq_rule": "SaaqV1_5SqrtRate",
   "projection_mode": "spiking_ternary",
   "validation_status": "completed",
   "run_dir": "tests/fixtures/corinth_canal",

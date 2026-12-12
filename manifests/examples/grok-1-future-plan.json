@@ -3,7 +3,7 @@
     "schema_version": 1,
     "created_at": "2026-05-26T00:00:00Z",
     "manifest_id": "grok-1-future-plan-v1",
-    "description": "Grok-1 future planning entry. Source-only, no execution. Managed by grok-ozempic + xai-dissect. Target pack: GOZ1."
+    "description": "Grok-1 checkpoint for planning quantization comparisons. No measurements are available."
   },
   "model": {
     "slug": "grok_1_future",
@@ -28,9 +28,8 @@
     "size_bytes": 600000000000
   },
   "generated_artifact": {
-    "format": "goz1",
-    "status": "planned",
-    "version": 1
+    "format": "ternary",
+    "status": "planned"
   },
   "quantization": {
     "method": "ternary",
@@ -47,19 +46,14 @@
       "supported": false,
       "status": "not_applicable"
     },
-    "goz1": {
-      "supported": true,
-      "status": "planned"
-    },
     "myelin_accelerator": {
       "supported": true,
       "status": "planned",
-      "kernel_types": ["ternary", "binary", "saaq"]
+      "kernel_types": [
+        "ternary",
+        "binary"
+      ]
     }
-  },
-  "saaq_experiment": {
-    "saaq_version": "saaq_v2_0_planning",
-    "telemetry_source": "future_distributed_telemetry"
   },
   "benchmark_linkage": {
     "status": "pending",

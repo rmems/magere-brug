@@ -17,12 +17,6 @@ backend_compatibility:
   gptq: false
   myelin_accelerator: false
 
-# Optional SAAQ metadata section
-# saaq_metadata:
-#   routing_entropy: 0.85
-#   spike_density: 0.12
-#   experiment_id: "saaq-test-001"
-
 # Optional benchmark linkage
 # benchmark_linkage:
 #   peira_run_id: "20240527-001"

@@ -1,4 +1,4 @@
-"""Turn legacy GOZ1 archives into unqualified rendering records.
+"""Turn legacy quantization archives into unqualified rendering records.
 
 The existing importer still owns row normalization. Present non-numeric
 measurements are rejected here so they cannot be reported as missing.

@@ -1,7 +1,7 @@
 {
   "recipe_id": "deepseek-coder-register-gguf",
   "type": "register",
-  "description": "Register the existing DeepSeek-Coder-V2-Lite GGUF artifact for the later code-model track. No conversion; the Q6_K GGUF is already the source of truth.",
+  "description": "Register the gguf source for quantization evaluation.",
   "inputs": {
     "source_manifest": "manifests/examples/deepseek-coder-v2-lite.json",
     "source_format": "gguf"
@@ -20,8 +20,11 @@
     "myelin_accelerator": {
       "enabled": false,
       "status": "placeholder",
-      "kernel_types": ["ternary", "binary", "saaq"],
-      "notes": "Forward-declared only. Later SAAQ/binary/ternary kernels live in myelin-accelerator."
+      "kernel_types": [
+        "ternary",
+        "binary"
+      ],
+      "notes": "Kernel execution is external to this evaluation."
     }
   }
 }

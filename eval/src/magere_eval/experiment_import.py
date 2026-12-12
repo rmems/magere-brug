@@ -1,10 +1,10 @@
-"""Import grok-ozempic experiment JSON into peira report rows.
+"""Normalize multiblock fidelity and routing results for comparison.
 
 Supports:
 - Multiblock residual fidelity ``metrics.json`` (chain.per_block)
 - Single-block route-preservation reports (pilot + summary)
 
-Does not re-run experiments. Format ownership stays in rmems/grok-ozempic.
+The importer preserves reported observations without running inference.
 """
 
 from __future__ import annotations
@@ -17,9 +17,11 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from magere_eval.report_id import validate_run_id
 
-SCHEMA_MULTIBLOCK_V1 = "grok_ozempic.multiblock_metrics.v1"
-SCHEMA_ROUTE_PRESERVATION_V1 = "grok_ozempic.route_preservation.v1"
+
+SCHEMA_MULTIBLOCK_V1 = "magere_eval.multiblock_metrics.v1"
+SCHEMA_ROUTE_PRESERVATION_V1 = "magere_eval.route_preservation.v1"
 
 #: Arm name of the unquantized control that every treatment is compared against.
 FP_CONTROL_ARM = "fp16_control"
@@ -27,15 +29,15 @@ FP_CONTROL_ARM = "fp16_control"
 #: Row fields whose values describe the quantized pack an arm was built from.
 #: An FP16 control arm is never built from a pack, so these must stay ``None``
 #: for it, or downstream consumers read pack provenance as baseline provenance.
-PACK_PROVENANCE_FIELDS = ("scale_source", "goz1_version", "sparsity", "pack_basename")
+PACK_PROVENANCE_FIELDS = ("scale_source", "artifact_version", "sparsity", "pack_basename")
 
 
-class GozExperimentKind(str, Enum):
+class ExperimentKind(str, Enum):
     MULTIBLOCK = "multiblock"
     ROUTE_PRESERVATION = "route_preservation"
 
 
-class GozImportError(ValueError):
+class ExperimentImportError(ValueError):
     """Raised when an experiment artifact cannot be imported."""
 
 
@@ -55,7 +57,7 @@ class ImportedExperimentRow:
     resid_in_drift: float | None
     expert_load_js: float | None
     scale_source: str | None
-    goz1_version: int | None
+    artifact_version: int | None
     sparsity: float | None
     tokens: int | None
     seed: int | None
@@ -89,8 +91,8 @@ class ImportedExperimentRow:
 
 
 @dataclass(frozen=True)
-class GozImportResult:
-    kind: GozExperimentKind
+class ExperimentImportResult:
+    kind: ExperimentKind
     schema: str
     source_path: str
     rows: list[ImportedExperimentRow]
@@ -98,11 +100,11 @@ class GozImportResult:
     decision: dict[str, Any] | None = None
 
     def to_payload(self, *, run_id: str | None = None) -> dict[str, Any]:
-        rid = run_id or _default_run_id()
+        rid = _default_run_id() if run_id is None else validate_run_id(run_id, ExperimentImportError)
         return {
             "run": {
                 "run_id": rid,
-                "run_name": f"goz-import-{self.kind.value}",
+                "run_name": f"experiment-import-{self.kind.value}",
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "source_path": self.source_path,
                 "schema": self.schema,
@@ -112,8 +114,8 @@ class GozImportResult:
             "decision": self.decision,
             "benchmark_linkage": {
                 "peira_run_id": rid,
-                "grok_ozempic_report_path": self.source_path,
-                "grok_ozempic_experiment_id": (
+                "report_path": self.source_path,
+                "experiment_id": (
                     (self.provenance or {}).get("issue")
                     or (self.provenance or {}).get("experiment_id")
                 ),
@@ -126,7 +128,7 @@ def _default_run_id() -> str:
     now = time.time()
     stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(now))
     millis = int(now % 1 * 1000)
-    return f"{stamp}.{millis:03d}Z-{secrets.token_hex(4)}-goz-import"
+    return f"{stamp}.{millis:03d}Z-{secrets.token_hex(4)}-experiment-import"
 
 
 def _as_float(value: Any) -> float | None:
@@ -153,7 +155,6 @@ def _as_int(value: Any) -> int | None:
 # object or array is supplied under a version key.
 _SUPPORTED_SCHEMA_VERSIONS = (1, "1", "v1", "1.0")
 _SUPPORTED_REPORT_FORMATS = frozenset({"json", "csv"})
-_SCALE_RANK = ("pack_v3", "pack_v2", "legacy_oracle")
 
 #: Canonical keys that select the import schema version, in precedence order.
 #: The pre-rename spelling ``combine_import_schema`` is not a selector (it
@@ -189,19 +190,19 @@ def _require_schema_version(raw: dict[str, Any]) -> None:
     """Accept missing version as v1; reject unknown or null declared versions."""
     ver = declared_schema_version(raw)
     if ver not in _SUPPORTED_SCHEMA_VERSIONS:
-        raise GozImportError(f"unsupported peira_import_schema version: {ver!r}")
+        raise ExperimentImportError(f"unsupported peira_import_schema version: {ver!r}")
 
 
-def detect_experiment_kind(raw: dict[str, Any]) -> GozExperimentKind:
+def detect_experiment_kind(raw: dict[str, Any]) -> ExperimentKind:
     _require_schema_version(raw)
     if isinstance(raw.get("chain"), dict) and isinstance(
         (raw.get("chain") or {}).get("per_block"), list
     ):
-        return GozExperimentKind.MULTIBLOCK
+        return ExperimentKind.MULTIBLOCK
     if isinstance(raw.get("pilot"), dict) and isinstance(raw.get("summary"), list):
-        return GozExperimentKind.ROUTE_PRESERVATION
-    raise GozImportError(
-        "unknown grok-ozempic experiment shape: expected multiblock "
+        return ExperimentKind.ROUTE_PRESERVATION
+    raise ExperimentImportError(
+        "unknown quantization experiment shape: expected multiblock "
         "(chain.per_block) or route-preservation (pilot + summary)"
     )
 
@@ -211,11 +212,11 @@ def load_experiment_json(path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
-        raise GozImportError(f"cannot read experiment file: {exc}") from exc
+        raise ExperimentImportError(f"cannot read experiment file: {exc}") from exc
     except json.JSONDecodeError as exc:
-        raise GozImportError(f"invalid JSON: {exc}") from exc
+        raise ExperimentImportError(f"invalid JSON: {exc}") from exc
     if not isinstance(raw, dict):
-        raise GozImportError("experiment root must be a JSON object")
+        raise ExperimentImportError("experiment root must be a JSON object")
     return raw
 
 
@@ -233,42 +234,19 @@ def _summary_map(summary: list[Any]) -> dict[str, float]:
     return out
 
 
-def _prefer_scale_labels(labels: set[str]) -> str | None:
-    for preferred in _SCALE_RANK:
-        if preferred in labels:
-            return preferred
-    return next(iter(labels)) if labels else None
-
-
-def _scale_from_sources_map(sources: Any) -> str | None:
-    if not isinstance(sources, dict) or not sources:
-        return None
-    return _prefer_scale_labels({str(v) for v in sources.values()})
-
-
-def _scale_from_quant_version(ver: Any) -> str | None:
-    if ver == 3:
-        return "pack_v3"
-    if ver == 2:
-        return "pack_v2"
-    if ver == 1:
-        return "legacy_oracle"
-    return None
-
-
 def _scale_source_from_pack(pack: dict[str, Any] | None) -> str | None:
     if not pack:
         return None
-    from_sources = _scale_from_sources_map(pack.get("scale_sources"))
-    if from_sources is not None:
-        return from_sources
-    meta = pack.get("pack_metadata")
-    if isinstance(meta, dict):
-        return _scale_from_quant_version(meta.get("oz.quantization_version"))
-    return None
+    sources = pack.get("scale_sources")
+    if not isinstance(sources, dict):
+        return None
+    labels = {s for s in sources.values() if isinstance(s, str) and s}
+    if len(labels) > 1:
+        return "mixed"
+    return next(iter(labels), None)
 
 
-def _goz1_version_from_pack(pack: dict[str, Any] | None) -> int | None:
+def _artifact_version_from_pack(pack: dict[str, Any] | None) -> int | None:
     if not pack:
         return None
     versions = pack.get("container_versions")
@@ -276,7 +254,7 @@ def _goz1_version_from_pack(pack: dict[str, Any] | None) -> int | None:
         return _as_int(versions[0])
     meta = pack.get("pack_metadata")
     if isinstance(meta, dict):
-        return _as_int(meta.get("oz.quantization_version"))
+        return _as_int(meta.get("artifact_version"))
     return None
 
 
@@ -322,7 +300,7 @@ def _first_present_float(metrics: dict[str, Any], *keys: str) -> float | None:
 @dataclass(frozen=True)
 class _PackFields:
     scale_source: str | None
-    goz1_version: int | None
+    artifact_version: int | None
     sparsity: float | None
     pack_name: str | None
 
@@ -330,6 +308,7 @@ class _PackFields:
 @dataclass(frozen=True)
 class _ImportCtx:
     source_path: str
+    model_family: str | None
     tokens: int | None
     seed: int | None
     decision: dict[str, Any] | None
@@ -340,7 +319,7 @@ def _pack_fields(pack: dict[str, Any] | None) -> _PackFields:
     name = pack.get("pack") if isinstance(pack, dict) else None
     return _PackFields(
         scale_source=_scale_source_from_pack(pack),
-        goz1_version=_goz1_version_from_pack(pack),
+        artifact_version=_artifact_version_from_pack(pack),
         sparsity=_mean_sparsity(pack),
         pack_name=str(name) if name else None,
     )
@@ -366,9 +345,9 @@ def _row_from_arm_metrics(
     )
     return ImportedExperimentRow(
         schema=SCHEMA_MULTIBLOCK_V1,
-        experiment_kind=GozExperimentKind.MULTIBLOCK.value,
+        experiment_kind=ExperimentKind.MULTIBLOCK.value,
         source_path=ctx.source_path,
-        model_family="grok-1",
+        model_family=ctx.model_family,
         arm=arm,
         block_index=block,
         route_top1_agreement=_as_float(metrics.get("router_top1_agreement")),
@@ -379,7 +358,7 @@ def _row_from_arm_metrics(
         resid_in_drift=_as_float(metrics.get("residual_drift_relative_norm")),
         expert_load_js=_as_float(metrics.get("expert_load_js_bits")),
         scale_source=arm_pack.scale_source,
-        goz1_version=arm_pack.goz1_version,
+        artifact_version=arm_pack.artifact_version,
         sparsity=arm_pack.sparsity,
         tokens=ctx.tokens,
         seed=ctx.seed,
@@ -419,10 +398,10 @@ def _rows_for_block_entry(
 def _require_multiblock_chain(raw: dict[str, Any]) -> dict[str, Any]:
     chain = raw.get("chain")
     if not isinstance(chain, dict):
-        raise GozImportError("multiblock metrics missing chain object")
+        raise ExperimentImportError("multiblock metrics missing chain object")
     per_block = chain.get("per_block")
     if not isinstance(per_block, list) or not per_block:
-        raise GozImportError("multiblock metrics missing chain.per_block")
+        raise ExperimentImportError("multiblock metrics missing chain.per_block")
     return chain
 
 
@@ -431,12 +410,13 @@ def import_multiblock_metrics(
     *,
     source_path: str,
     arms: tuple[str, ...] = ("expert_only", "fp16_control"),
-) -> GozImportResult:
+) -> ExperimentImportResult:
     chain = _require_multiblock_chain(raw)
     provenance = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
     decision = raw.get("decision") if isinstance(raw.get("decision"), dict) else None
     ctx = _ImportCtx(
         source_path=source_path,
+        model_family=raw.get("model_family"),
         tokens=_as_int(chain.get("tokens")),
         seed=_as_int(chain.get("token_seed")),
         decision=decision,
@@ -447,24 +427,17 @@ def import_multiblock_metrics(
         if isinstance(entry, dict):
             rows.extend(_rows_for_block_entry(entry, chain=chain, ctx=ctx, arms=arms))
     if not rows:
-        raise GozImportError(
+        raise ExperimentImportError(
             f"no rows imported from multiblock metrics (arms={list(arms)})"
         )
-    return GozImportResult(
-        kind=GozExperimentKind.MULTIBLOCK,
+    return ExperimentImportResult(
+        kind=ExperimentKind.MULTIBLOCK,
         schema=SCHEMA_MULTIBLOCK_V1,
         source_path=source_path,
         rows=rows,
         provenance=dict(provenance),
         decision=decision,
     )
-
-
-def _route_scale_source(pilot: dict[str, Any], goz1_version: int | None) -> str | None:
-    ternary_scale = str(pilot.get("ternary_scale") or "")
-    if "v1" in ternary_scale and "no scale" in ternary_scale:
-        return "legacy_oracle"
-    return _scale_from_quant_version(goz1_version)
 
 
 def _summary_status_map(summary: list[Any]) -> dict[str, Any]:
@@ -479,7 +452,7 @@ def _pilot_pack_version(pilot: dict[str, Any]) -> int | None:
     pack_meta = pilot.get("pack_metadata")
     if not isinstance(pack_meta, dict):
         return None
-    return _as_int(pack_meta.get("oz.quantization_version"))
+    return _as_int(pack_meta.get("artifact_version"))
 
 
 def _route_row(
@@ -489,14 +462,14 @@ def _route_row(
     source_path: str,
 ) -> ImportedExperimentRow:
     observed = _summary_map(summary)
-    goz1_version = _pilot_pack_version(pilot)
+    artifact_version = _pilot_pack_version(pilot)
     mode = str(pilot.get("mode") or "unknown")
     pack_basename = pilot.get("pack_basename")
     return ImportedExperimentRow(
         schema=SCHEMA_ROUTE_PRESERVATION_V1,
-        experiment_kind=GozExperimentKind.ROUTE_PRESERVATION.value,
+        experiment_kind=ExperimentKind.ROUTE_PRESERVATION.value,
         source_path=source_path,
-        model_family=str(raw.get("model_family") or "grok-1"),
+        model_family=raw.get("model_family"),
         arm=mode,
         block_index=_as_int(pilot.get("block")),
         route_top1_agreement=observed.get("router_top1_agreement"),
@@ -504,8 +477,8 @@ def _route_row(
         block_output_cosine=observed.get("block_output_cosine"),
         resid_in_drift=observed.get("residual_stream_drift"),
         expert_load_js=observed.get("expert_load_js_divergence"),
-        scale_source=_route_scale_source(pilot, goz1_version),
-        goz1_version=goz1_version,
+        scale_source=pilot.get("scale_source"),
+        artifact_version=artifact_version,
         sparsity=None,
         tokens=_as_int(pilot.get("tokens")),
         seed=_as_int(pilot.get("seed")),
@@ -525,19 +498,19 @@ def import_route_preservation(
     raw: dict[str, Any],
     *,
     source_path: str,
-) -> GozImportResult:
+) -> ExperimentImportResult:
     pilot = raw.get("pilot")
     summary = raw.get("summary")
     if not isinstance(pilot, dict) or not isinstance(summary, list):
-        raise GozImportError("route-preservation report missing pilot/summary")
+        raise ExperimentImportError("route-preservation report missing pilot/summary")
     row = _route_row(raw, pilot, summary, source_path)
     provenance = {
         "produced_by": raw.get("produced_by"),
         "model_family": raw.get("model_family"),
         "experiment_id": f"route-preservation-block{pilot.get('block')}-{row.arm}",
     }
-    return GozImportResult(
-        kind=GozExperimentKind.ROUTE_PRESERVATION,
+    return ExperimentImportResult(
+        kind=ExperimentKind.ROUTE_PRESERVATION,
         schema=SCHEMA_ROUTE_PRESERVATION_V1,
         source_path=source_path,
         rows=[row],
@@ -546,17 +519,17 @@ def import_route_preservation(
     )
 
 
-def import_goz_experiment(
+def import_experiment(
     path: Path,
     *,
     arms: tuple[str, ...] = ("expert_only", "fp16_control"),
-) -> GozImportResult:
-    """Load a grok-ozempic experiment JSON and normalize to peira rows."""
+) -> ExperimentImportResult:
+    """Load a quantization experiment JSON and normalize it to report rows."""
     path = Path(path)
     raw = load_experiment_json(path)
     kind = detect_experiment_kind(raw)
     source = str(path)
-    if kind is GozExperimentKind.MULTIBLOCK:
+    if kind is ExperimentKind.MULTIBLOCK:
         return import_multiblock_metrics(raw, source_path=source, arms=arms)
     return import_route_preservation(raw, source_path=source)
 
@@ -564,7 +537,7 @@ def import_goz_experiment(
 def _validate_formats(formats: list[str]) -> None:
     unknown = [f for f in formats if f not in _SUPPORTED_REPORT_FORMATS]
     if unknown:
-        raise GozImportError(
+        raise ExperimentImportError(
             f"unsupported report formats: {unknown}; "
             f"allowed={sorted(_SUPPORTED_REPORT_FORMATS)}"
         )
@@ -573,7 +546,7 @@ def _validate_formats(formats: list[str]) -> None:
 def _write_json_report(output_dir: Path, rid: str, payload: dict[str, Any]) -> Path:
     from benchmarks.reporting import write_json
 
-    jpath = output_dir / "json" / f"{rid}.goz-import.json"
+    jpath = output_dir / "json" / f"{rid}.experiment-import.json"
     write_json(jpath, payload)
     return jpath
 
@@ -582,21 +555,22 @@ def _write_csv_report(output_dir: Path, rid: str, rows: list[dict[str, Any]]) ->
     from benchmarks.reporting import write_csv
 
     if not rows:
-        raise GozImportError("no result rows to write")
-    cpath = output_dir / "csv" / f"{rid}.goz-import.csv"
+        raise ExperimentImportError("no result rows to write")
+    cpath = output_dir / "csv" / f"{rid}.experiment-import.csv"
     write_csv(cpath, rows)
     return cpath
 
 
 def write_import_reports(
-    result: GozImportResult,
+    result: ExperimentImportResult,
     output_dir: Path,
     *,
     formats: list[str] | None = None,
     run_id: str | None = None,
 ) -> dict[str, Path]:
     """Write JSON/CSV reports under output_dir; return written paths."""
-    formats = formats or ["json", "csv"]
+    if formats is None:
+        formats = ["json", "csv"]
     _validate_formats(formats)
     payload = result.to_payload(run_id=run_id)
     rid = payload["run"]["run_id"]
@@ -607,7 +581,7 @@ def write_import_reports(
     if "csv" in formats:
         written["csv"] = _write_csv_report(output_dir, rid, payload["results"])
     if not written:
-        raise GozImportError("no report formats selected")
+        raise ExperimentImportError("no report formats selected")
     return written
 
 
@@ -617,16 +591,16 @@ __all__ = [
     "SCHEMA_MULTIBLOCK_V1",
     "SCHEMA_ROUTE_PRESERVATION_V1",
     "SCHEMA_VERSION_KEYS",
-    "GozExperimentKind",
-    "GozImportError",
+    "ExperimentKind",
+    "ExperimentImportError",
     "ImportedExperimentRow",
-    "GozImportResult",
+    "ExperimentImportResult",
     "declared_schema_version",
     "detect_experiment_kind",
     "load_experiment_json",
     "import_multiblock_metrics",
     "import_route_preservation",
-    "import_goz_experiment",
+    "import_experiment",
     "is_fp_control",
     "write_import_reports",
 ]

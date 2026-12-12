@@ -27,7 +27,6 @@ MOCK_PERFORMANCE_PRESETS: dict[str, MockPerformance] = {
     "gptq": MockPerformance(1500.0, 11.0),
     "gguf": MockPerformance(1400.0, 11.5),
     "ternary": MockPerformance(900.0, 6.0),
-    "saaq": MockPerformance(950.0, 5.5),
 }
 
 

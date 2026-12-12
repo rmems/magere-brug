@@ -1,5 +1,5 @@
 {
-  "run_id": "saaq-lambda-001",
+  "run_id": "snn-telemetry-001",
   "run_tag": "fixture",
   "created_at": "2026-04-23T19:56:15Z",
   "repo": "corinth-canal",
@@ -15,9 +15,6 @@
   "prompt_profile": "math_logic",
   "prompt_text": "fixture prompt",
   "ticks": 4,
-  "saaq_rule": "SaaqV1_5SqrtRate",
-  "saaq_primary_rule": "SaaqV1_5SqrtRate",
-  "saaq_dual_emit": true,
   "telemetry_source": "synthetic",
   "wraparound_enabled": false,
   "wraparound_loops": 0,

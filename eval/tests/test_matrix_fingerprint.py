@@ -80,7 +80,7 @@ def test_matching_fingerprints_do_not_warn() -> None:
     snapshot = _snapshot()
     cells = [
         _cell("toy/fp16/lambada", snapshot),
-        _cell("toy/saaq/lambada", snapshot, quantization="saaq"),
+        _cell("toy/ternary/lambada", snapshot, quantization="ternary"),
     ]
     report = aggregate_matrix_report(cells, matrix_id="compatible")
     assert report["compatible"] is True
@@ -105,7 +105,7 @@ def test_drift_emits_concise_compatibility_warning() -> None:
     )
     cells = [
         _cell("toy/fp16/lambada", cpu_snapshot),
-        _cell("toy/saaq/lambada", cuda_snapshot, quantization="saaq"),
+        _cell("toy/ternary/lambada", cuda_snapshot, quantization="ternary"),
         _cell("toy/fp16/piqa", dirty_snapshot, dataset="piqa"),
     ]
     report = aggregate_matrix_report(cells, matrix_id="drift")

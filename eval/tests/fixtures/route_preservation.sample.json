@@ -10,12 +10,12 @@
     "mode": "attention_only",
     "tokens": 256,
     "seed": 20260805,
-    "pack_basename": "block_000-attention_only.goz1",
-    "ternary_scale": "least-squares optimal alpha; GOZ1 v1 stores no scale",
+    "pack_basename": "block_000-attention_only.bin",
     "pack_metadata": {
-      "oz.gif_threshold": "0.05",
-      "oz.quantization_version": 1
-    }
+      "threshold": "0.05",
+      "artifact_version": 1
+    },
+    "scale_source": "least_squares"
   },
   "summary": [
     {

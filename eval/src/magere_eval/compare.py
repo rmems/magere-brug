@@ -1,24 +1,22 @@
-"""Compare hybrid experiment rows (issue #15).
+"""Compare quantized and full-precision experiment rows.
 
-Builds comparison matrices from goz-import report JSON or raw grok-ozempic
-experiment files (via import). Primary matrix: FP16 control vs expert-only
-across blocks.
+Load normalized reports or raw experiment JSON and pair the arms by block.
 """
 
 from __future__ import annotations
 
 import json
 import math
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from magere_eval.markdown import markdown_text
-from magere_eval.goz_import import (
+from magere_eval.report_id import validate_run_id
+from magere_eval.experiment_import import (
     PACK_PROVENANCE_FIELDS,
-    GozImportError,
-    import_goz_experiment,
+    ExperimentImportError,
+    import_experiment,
     is_fp_control,
 )
 
@@ -35,11 +33,11 @@ COMPARE_METRIC_KEYS = (
 _META_KEYS = (
     "baseline_label",
     "baseline_scale_source",
-    "baseline_goz1_version",
+    "baseline_artifact_version",
     "baseline_pack_basename",
     "treatment_label",
     "treatment_scale_source",
-    "treatment_goz1_version",
+    "treatment_artifact_version",
     "treatment_pack_basename",
 )
 
@@ -58,10 +56,6 @@ _MARKDOWN_COLUMNS = (
     ("resid_treat", "treatment_resid_in_drift"),
     ("d_resid", "delta_resid_in_drift"),
 )
-
-_RUN_ID_MAX_LENGTH = 128
-_RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-
 
 class CompareError(ValueError):
     """Raised when comparison inputs are invalid."""
@@ -113,10 +107,10 @@ def _normalize_pack_provenance(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _rows_from_goz_import_report(path: Path, raw: dict[str, Any]) -> list[dict[str, Any]]:
+def _rows_from_experiment_import_report(path: Path, raw: dict[str, Any]) -> list[dict[str, Any]]:
     results = raw.get("results")
     if not isinstance(results, list) or not results:
-        raise CompareError(f"goz-import report missing results[]: {path}")
+        raise CompareError(f"experiment-import report missing results[]: {path}")
     rows = []
     for item in results:
         if isinstance(item, dict):
@@ -132,10 +126,10 @@ def _rows_from_experiment(
     path: Path, arms: tuple[str, ...] | None
 ) -> list[dict[str, Any]]:
     try:
-        imported = import_goz_experiment(
+        imported = import_experiment(
             path, arms=arms or ("expert_only", "fp16_control")
         )
-    except GozImportError as exc:
+    except ExperimentImportError as exc:
         raise CompareError(f"import failed for {path}: {exc}") from exc
     return [row.to_report_row() for row in imported.rows]
 
@@ -145,7 +139,7 @@ def load_experiment_rows(
     *,
     arms: tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
-    """Load rows from goz-import JSON reports and/or raw experiment JSON."""
+    """Load rows from experiment-import JSON reports and/or raw experiment JSON."""
     if not paths:
         raise CompareError("at least one input path is required")
     all_rows: list[dict[str, Any]] = []
@@ -153,7 +147,7 @@ def load_experiment_rows(
         path = Path(path)
         raw = _load_json_object(path)
         if isinstance(raw.get("results"), list):
-            all_rows.extend(_rows_from_goz_import_report(path, raw))
+            all_rows.extend(_rows_from_experiment_import_report(path, raw))
         else:
             all_rows.extend(_rows_from_experiment(path, arms))
     if arms:
@@ -250,12 +244,12 @@ def _fill_arm_meta(
     if base:
         entry["baseline_label"] = base.get("label")
         entry["baseline_scale_source"] = base.get("scale_source")
-        entry["baseline_goz1_version"] = base.get("goz1_version")
+        entry["baseline_artifact_version"] = base.get("artifact_version")
         entry["baseline_pack_basename"] = base.get("pack_basename")
     if treat:
         entry["treatment_label"] = treat.get("label")
         entry["treatment_scale_source"] = treat.get("scale_source")
-        entry["treatment_goz1_version"] = treat.get("goz1_version")
+        entry["treatment_artifact_version"] = treat.get("artifact_version")
         entry["treatment_pack_basename"] = treat.get("pack_basename")
 
 
@@ -368,29 +362,6 @@ def build_comparison(
     )
 
 
-def _validate_run_id(run_id: str) -> str:
-    """Constrain a run id to one safe filename component.
-
-    Every writer builds its path as ``output_dir / <fmt> / f"{run_id}..."``, so
-    an absolute run id, a path separator or a ``..`` segment would let reports
-    be written or overwritten outside ``output_dir``.
-    """
-    if not isinstance(run_id, str):
-        raise CompareError(f"run id must be a string: {run_id!r}")
-    if not run_id:
-        raise CompareError("run id must not be empty")
-    if len(run_id) > _RUN_ID_MAX_LENGTH:
-        raise CompareError(
-            f"run id must be at most {_RUN_ID_MAX_LENGTH} characters: {run_id!r}"
-        )
-    if not _RUN_ID_PATTERN.fullmatch(run_id):
-        raise CompareError(
-            "run id must be a bare filename of ASCII letters, digits, '.', '_' "
-            f"or '-' starting with a letter or digit: {run_id!r}"
-        )
-    return run_id
-
-
 def _write_json(result: CompareResult, output_dir: Path, run_id: str) -> Path:
     from benchmarks.reporting import write_json
 
@@ -437,7 +408,7 @@ def write_comparison_reports(
         formats = ["json", "csv", "markdown"]
     if not formats:
         raise CompareError("no report formats selected")
-    run_id = _validate_run_id(run_id)
+    run_id = validate_run_id(run_id, CompareError)
     output_dir = Path(output_dir)
     writers = {
         "json": _write_json,
@@ -457,7 +428,7 @@ def write_comparison_reports(
 
 
 def _markdown_table(result: CompareResult) -> str:
-    lines = ["# Hybrid quant comparison", "", f"Sources: {len(result.sources)}", ""]
+    lines = ["# Quantization comparison", "", f"Sources: {len(result.sources)}", ""]
     if not result.by_block:
         lines.append("_No baseline/treatment block pairs found._")
         lines.append("")

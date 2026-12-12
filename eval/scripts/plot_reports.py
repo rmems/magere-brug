@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         action="append",
         required=True,
-        help="Archived JSON (repeatable); prepared summaries or legacy GOZ1",
+        help="Prepared summary or archived quantization experiment JSON (repeatable)",
     )
     parser.add_argument("--output-dir", "-o", type=Path, default=Path("reports"))
     parser.add_argument(

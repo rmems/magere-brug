@@ -1,12 +1,12 @@
-"""Import raw GOZ1 archives without treating malformed numbers as missing."""
+"""Import raw quantization archives without treating malformed numbers as missing."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from magere_eval.goz_import import (
-    GozExperimentKind,
+from magere_eval.experiment_import import (
+    ExperimentKind,
     detect_experiment_kind,
     import_multiblock_metrics,
     import_route_preservation,
@@ -16,7 +16,7 @@ from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric
 
 
 def imported_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
-    if detect_experiment_kind(raw) is GozExperimentKind.MULTIBLOCK:
+    if detect_experiment_kind(raw) is ExperimentKind.MULTIBLOCK:
         return _multiblock_rows(raw, path)
     return _route_rows(raw, path)
 

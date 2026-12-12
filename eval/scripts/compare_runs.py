@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare hybrid quant experiment rows (issue #15)."""
+"""Compare quantization experiments by block."""
 
 from __future__ import annotations
 
@@ -26,9 +26,9 @@ from magere_eval.compare import (  # noqa: E402
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
-            "Compare hybrid MoE/SNN experiment rows (e.g. fp16_control vs "
-            "expert_only across blocks). Accepts goz-import reports or raw "
-            "grok-ozempic experiment JSON."
+            "Compare quantization experiment rows (e.g. fp16_control vs "
+            "expert_only across blocks). Accepts experiment-import reports or raw "
+            "quantization experiment JSON."
         )
     )
     p.add_argument(
@@ -37,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         action="append",
         required=True,
-        help="Input JSON path (repeatable): goz-import report or experiment file",
+        help="Input JSON path (repeatable): experiment-import report or experiment file",
     )
     p.add_argument(
         "--output-dir",

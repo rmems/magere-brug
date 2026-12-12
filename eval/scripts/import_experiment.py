@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import a grok-ozempic experiment JSON into peira report rows (issue #22)."""
+"""Import archived measurements into quantization evaluation reports."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ if str(_REPO_ROOT) not in sys.path:
 if str(_REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT / "src"))
 
-from magere_eval.goz_import import (  # noqa: E402
-    GozImportError,
-    import_goz_experiment,
+from magere_eval.experiment_import import (  # noqa: E402
+    ExperimentImportError,
+    import_experiment,
     write_import_reports,
 )
 
@@ -24,8 +24,8 @@ from magere_eval.goz_import import (  # noqa: E402
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Import grok-ozempic multiblock metrics.json or route-preservation "
-            "JSON into peira CSV/JSON reports."
+            "Import quantization multiblock metrics.json or route-preservation "
+            "JSON into CSV and JSON reports."
         )
     )
     parser.add_argument(
@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-i",
         type=Path,
         required=True,
-        help="Path to grok-ozempic experiment JSON",
+        help="Path to quantization experiment JSON",
     )
     parser.add_argument(
         "--output-dir",
@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--run-id",
         default=None,
-        help="Optional run id (default: timestamped goz-import id)",
+        help="Optional run id (default: timestamped experiment-import id)",
     )
     return parser
 
@@ -65,14 +65,14 @@ def main(argv: list[str] | None = None) -> int:
     arms = tuple(a.strip() for a in args.arms.split(",") if a.strip())
     formats = [f.strip() for f in args.formats.split(",") if f.strip()]
     try:
-        result = import_goz_experiment(args.input, arms=arms)
+        result = import_experiment(args.input, arms=arms)
         written = write_import_reports(
             result,
             args.output_dir,
             formats=formats,
             run_id=args.run_id,
         )
-    except GozImportError as exc:
+    except ExperimentImportError as exc:
         print(f"import failed: {exc}", file=sys.stderr)
         return 1
 

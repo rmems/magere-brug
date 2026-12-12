@@ -12,31 +12,31 @@ from magere_eval.compare import (
     load_experiment_rows,
     write_comparison_reports,
 )
-from magere_eval.goz_import import import_goz_experiment, write_import_reports
+from magere_eval.experiment_import import import_experiment, write_import_reports
 
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def test_load_from_raw_experiment() -> None:
-    path = FIXTURES / "goz_multiblock_metrics.sample.json"
+    path = FIXTURES / "multiblock_metrics.sample.json"
     rows = load_experiment_rows([path])
     assert len(rows) == 4  # 2 blocks x 2 arms
     arms = {r["arm"] for r in rows}
     assert arms == {"expert_only", "fp16_control"}
 
 
-def test_load_from_goz_import_report(tmp_path: Path) -> None:
-    path = FIXTURES / "goz_multiblock_metrics.sample.json"
-    imported = import_goz_experiment(path)
+def test_load_from_experiment_import_report(tmp_path: Path) -> None:
+    path = FIXTURES / "multiblock_metrics.sample.json"
+    imported = import_experiment(path)
     write_import_reports(imported, tmp_path, run_id="cmp-src", formats=["json"])
-    report = tmp_path / "json" / "cmp-src.goz-import.json"
+    report = tmp_path / "json" / "cmp-src.experiment-import.json"
     rows = load_experiment_rows([report])
     assert len(rows) == 4
 
 
 def test_build_comparison_deltas() -> None:
-    path = FIXTURES / "goz_multiblock_metrics.sample.json"
+    path = FIXTURES / "multiblock_metrics.sample.json"
     rows = load_experiment_rows([path])
     result = build_comparison(rows)
     assert "expert_only" in result.arms
@@ -133,11 +133,11 @@ def test_flat_rows_sort_mixed_block_types() -> None:
 
 def test_baseline_pack_provenance_is_preserved() -> None:
     rows = [
-        {"arm": "expert_only", "block_index": 0, "route_top1_agreement": 1.0, "pack_basename": "baseline.goz1"},
+        {"arm": "expert_only", "block_index": 0, "route_top1_agreement": 1.0, "pack_basename": "baseline.bin"},
         {"arm": "fp16_control", "block_index": 0, "route_top1_agreement": 0.9},
     ]
     result = build_comparison(rows, baseline_arm="expert_only", treatment_arm="fp16_control")
-    assert result.by_block[0]["baseline_pack_basename"] == "baseline.goz1"
+    assert result.by_block[0]["baseline_pack_basename"] == "baseline.bin"
 
 
 def test_identical_comparison_arms_raise() -> None:
@@ -146,7 +146,7 @@ def test_identical_comparison_arms_raise() -> None:
 
 
 def test_write_comparison_reports(tmp_path: Path) -> None:
-    path = FIXTURES / "goz_multiblock_metrics.sample.json"
+    path = FIXTURES / "multiblock_metrics.sample.json"
     rows = load_experiment_rows([path])
     result = build_comparison(rows)
     written = write_comparison_reports(
@@ -158,7 +158,7 @@ def test_write_comparison_reports(tmp_path: Path) -> None:
     payload = json.loads(written["json"].read_text(encoding="utf-8"))
     assert len(payload["by_block"]) == 2
     md = written["markdown"].read_text(encoding="utf-8")
-    assert "Hybrid quant comparison" in md
+    assert "Quantization comparison" in md
     assert "Baseline arm: fp16_control" in md
     assert "Treatment arm: expert_only" in md
     assert "d_top1" in md
@@ -220,7 +220,7 @@ def test_overflowing_delta_is_not_serialized_as_infinity(tmp_path: Path) -> None
     ],
 )
 def test_unsafe_run_ids_are_rejected(tmp_path: Path, run_id: str) -> None:
-    rows = load_experiment_rows([FIXTURES / "goz_multiblock_metrics.sample.json"])
+    rows = load_experiment_rows([FIXTURES / "multiblock_metrics.sample.json"])
     result = build_comparison(rows)
     with pytest.raises(CompareError, match="run id"):
         write_comparison_reports(result, tmp_path, run_id=run_id)
@@ -228,7 +228,7 @@ def test_unsafe_run_ids_are_rejected(tmp_path: Path, run_id: str) -> None:
 
 
 def test_traversal_run_id_cannot_escape_output_dir(tmp_path: Path) -> None:
-    rows = load_experiment_rows([FIXTURES / "goz_multiblock_metrics.sample.json"])
+    rows = load_experiment_rows([FIXTURES / "multiblock_metrics.sample.json"])
     result = build_comparison(rows)
     output_dir = tmp_path / "reports"
     output_dir.mkdir()
@@ -245,7 +245,7 @@ def test_traversal_run_id_cannot_escape_output_dir(tmp_path: Path) -> None:
     "run_id", ["cmp-test", "20260101T000000.000Z-compare", "run_1.v2"]
 )
 def test_safe_run_ids_are_accepted(tmp_path: Path, run_id: str) -> None:
-    rows = load_experiment_rows([FIXTURES / "goz_multiblock_metrics.sample.json"])
+    rows = load_experiment_rows([FIXTURES / "multiblock_metrics.sample.json"])
     result = build_comparison(rows)
     written = write_comparison_reports(result, tmp_path, run_id=run_id, formats=["json"])
     assert written["json"] == tmp_path / "json" / f"{run_id}.compare.json"
@@ -253,7 +253,7 @@ def test_safe_run_ids_are_accepted(tmp_path: Path, run_id: str) -> None:
 
 
 def test_reports_validate_all_formats_before_writing(tmp_path: Path) -> None:
-    rows = load_experiment_rows([FIXTURES / "goz_multiblock_metrics.sample.json"])
+    rows = load_experiment_rows([FIXTURES / "multiblock_metrics.sample.json"])
     result = build_comparison(rows)
     with pytest.raises(CompareError, match="unsupported report format"):
         write_comparison_reports(result, tmp_path, run_id="partial", formats=["json", "bogus"])
@@ -292,7 +292,7 @@ def test_empty_inputs_fail() -> None:
 def test_cli_main(tmp_path: Path) -> None:
     from scripts.compare_runs import main
 
-    src = FIXTURES / "goz_multiblock_metrics.sample.json"
+    src = FIXTURES / "multiblock_metrics.sample.json"
     rc = main(
         [
             "--input",
@@ -314,7 +314,7 @@ def test_cli_rejects_traversal_run_id(tmp_path: Path) -> None:
     rc = main(
         [
             "--input",
-            str(FIXTURES / "goz_multiblock_metrics.sample.json"),
+            str(FIXTURES / "multiblock_metrics.sample.json"),
             "--output-dir",
             str(tmp_path / "nested" / "reports"),
             "--run-id",
@@ -331,7 +331,7 @@ def test_cli_default_run_id_is_a_safe_filename(tmp_path: Path) -> None:
     rc = main(
         [
             "--input",
-            str(FIXTURES / "goz_multiblock_metrics.sample.json"),
+            str(FIXTURES / "multiblock_metrics.sample.json"),
             "--output-dir",
             str(tmp_path),
         ]
@@ -345,7 +345,7 @@ def test_cli_default_run_id_is_a_safe_filename(tmp_path: Path) -> None:
 def test_cli_loads_custom_selected_arms(tmp_path: Path) -> None:
     from scripts.compare_runs import main
 
-    payload = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
+    payload = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     for block in payload["chain"]["per_block"]:
         block["z_control"] = block.pop("fp16_control")
         block["a_quant"] = block.pop("expert_only")
@@ -393,9 +393,9 @@ def test_legacy_report_fp_control_pack_provenance_is_normalized(tmp_path: Path) 
                 "seed": 1,
                 "route_top1_agreement": 1.0,
                 "scale_source": "LEGACY_SCALE",
-                "goz1_version": 3,
+                "artifact_version": 3,
                 "sparsity": 0.5,
-                "pack_basename": "goz1-pack-v3",
+                "pack_basename": "ternary-pack-v3",
             },
             {
                 "arm": "expert_only",
@@ -405,29 +405,29 @@ def test_legacy_report_fp_control_pack_provenance_is_normalized(tmp_path: Path) 
                 "tokens": 8,
                 "seed": 1,
                 "route_top1_agreement": 0.9,
-                "scale_source": "GOZ1",
-                "goz1_version": 3,
+                "scale_source": "per_tensor",
+                "artifact_version": 3,
                 "sparsity": 0.5,
-                "pack_basename": "goz1-pack-v3",
+                "pack_basename": "ternary-pack-v3",
             },
         ]
     }
-    report = tmp_path / "legacy.goz-import.json"
+    report = tmp_path / "legacy.experiment-import.json"
     report.write_text(json.dumps(legacy), encoding="utf-8")
 
     rows = load_experiment_rows([report])
     control = next(r for r in rows if r["arm"] == "fp16_control")
     assert control["pack_basename"] is None
-    assert control["goz1_version"] is None
+    assert control["artifact_version"] is None
     assert control["scale_source"] is None
     assert control["sparsity"] is None
 
     entry = build_comparison(rows).by_block[0]
     assert entry["baseline_pack_basename"] is None
-    assert entry["baseline_goz1_version"] is None
+    assert entry["baseline_artifact_version"] is None
     assert entry["baseline_scale_source"] is None
     # The treatment arm keeps its own provenance.
-    assert entry["treatment_pack_basename"] == "goz1-pack-v3"
+    assert entry["treatment_pack_basename"] == "ternary-pack-v3"
 
 
 def test_legacy_report_normalization_keeps_treatment_control_provenance(
@@ -440,24 +440,24 @@ def test_legacy_report_normalization_keeps_treatment_control_provenance(
                 "arm": "expert_only",
                 "block_index": 0,
                 "route_top1_agreement": 1.0,
-                "pack_basename": "goz1-pack-v3",
+                "pack_basename": "ternary-pack-v3",
             },
             {
                 "arm": "fp16_control",
                 "block_index": 0,
                 "route_top1_agreement": 0.9,
-                "pack_basename": "leaked.goz1",
+                "pack_basename": "leaked.bin",
             },
         ]
     }
-    report = tmp_path / "legacy-swapped.goz-import.json"
+    report = tmp_path / "legacy-swapped.experiment-import.json"
     report.write_text(json.dumps(legacy), encoding="utf-8")
 
     rows = load_experiment_rows([report])
     entry = build_comparison(
         rows, baseline_arm="expert_only", treatment_arm="fp16_control"
     ).by_block[0]
-    assert entry["baseline_pack_basename"] == "goz1-pack-v3"
+    assert entry["baseline_pack_basename"] == "ternary-pack-v3"
     assert entry["treatment_pack_basename"] is None
 
 
@@ -480,7 +480,7 @@ def test_overflowing_metric_does_not_crash_the_cli(tmp_path: Path) -> None:
     from scripts.compare_runs import main
 
     payload = json.loads(
-        (FIXTURES / "goz_multiblock_metrics.sample.json").read_text(encoding="utf-8")
+        (FIXTURES / "multiblock_metrics.sample.json").read_text(encoding="utf-8")
     )
     payload["chain"]["per_block"][0]["expert_only"]["seconds"] = 10**400
     source = tmp_path / "overflowing-metric.json"
@@ -522,7 +522,7 @@ def test_default_run_id_is_accepted_as_a_report_run_id(tmp_path: Path) -> None:
 
     run_id = _default_run_id()
     result = build_comparison(
-        load_experiment_rows([FIXTURES / "goz_multiblock_metrics.sample.json"])
+        load_experiment_rows([FIXTURES / "multiblock_metrics.sample.json"])
     )
     written = write_comparison_reports(
         result, tmp_path, run_id=run_id, formats=["json"]

@@ -1,15 +1,14 @@
 {
   "recipe_id": "grok-1-register-local-dir",
   "type": "register",
-  "description": "Register the Grok-1 local-directory checkpoint as a future ternary pack target. Source-only planning: no weights are read and nothing is packed or quantized by this recipe.",
+  "description": "Register the local_dir source for quantization evaluation.",
   "inputs": {
     "source_manifest": "manifests/examples/grok-1-future-plan.json",
     "source_format": "local_dir"
   },
   "outputs": {
     "manifest_id": "grok-1-future-plan-v1",
-    "generated_format": "goz1",
-    "goz1_version": 1,
+    "generated_format": "ternary",
     "checksum_algorithm": "sha256",
     "register": true,
     "registry_path": "artifacts/registry.json"
@@ -18,14 +17,11 @@
     "myelin_accelerator": {
       "enabled": false,
       "status": "placeholder",
-      "kernel_types": ["ternary", "binary", "saaq"],
-      "notes": "Forward-declared only. Grok-1 kernel execution is owned by myelin-accelerator."
-    },
-    "corinth_canal": {
-      "enabled": false,
-      "status": "placeholder",
-      "kernel_types": ["saaq"],
-      "notes": "Forward-declared only. SAAQ validation reference lives in corinth-canal."
+      "kernel_types": [
+        "ternary",
+        "binary"
+      ],
+      "notes": "Kernel execution is external to this evaluation."
     }
   }
 }

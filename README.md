@@ -1,41 +1,50 @@
 # magere-brug
 
-**Spiking Adaptive Activity Quantization (SAAQ) lab** for selected MoE/SNN experiments.
+Magere-Brug evaluates quantized model artifacts. Use it to register a model,
+check that a declared artifact is available, and compare recorded routing
+and residual metrics against a full-precision control.
 
-`magere-brug` owns the artifact registry, recipe system, experiment manifests, and evaluation tools for SAAQ quantization experiments. It is **not** a general model-training framework. For model training, see [`rmems/agoge-forger`](https://github.com/rmems/agoge-forger).
+The Rust CLI manages model manifests, checksums, registration and handoffs.
+The [Python evaluation tools](eval/README.md) import observations, compare
+experiments, run mock matrices and plot results. The bundled examples work
+on a CPU without model weights.
 
-## Scope
+## Try a comparison
 
-Owns:
-- Model artifact registry and manifests
-- SAAQ quantization recipes
-- Calibration dataset configuration
-- Per-experiment run logs and handoff files
-- Artifact smoke checks, quantization campaigns, and archived GOZ1/SAAQ evaluation reports
-- CPU-only SNN pipeline components (`magere-corinth-core`) for SAAQ validation
-
-Does not own:
-- CUDA kernels for neuromorphic inference (see `myelin-accelerator`)
-- General model-training code (see `rmems/agoge-forger`)
-- Grok-family checkpoint analysis (see `xai-dissect`)
-
-## Related repositories
-
-- [`corinth-canal`](https://github.com/rmems/corinth-canal) — reference SAAQ implementation
-- [`rmems/agoge-forger`](https://github.com/rmems/agoge-forger) — model-training forge
-- [`xai-dissect`](https://github.com/rmems/xai-dissect) — static analysis of Grok-family checkpoints
-- [`myelin-accelerator`](https://github.com/rmems/myelin-accelerator) — Blackwell-first CUDA kernels for neuromorphic inference
-- [`peira`](https://github.com/rmems/peira) — post-training LLM evaluation harness
-
-## Quick start
+With Python 3.14 and uv, run these commands from the repository root.
 
 ```bash
-cargo build --workspace
-cargo test --workspace
-cargo run --bin magere -- recipe validate configs/recipes/register-gguf-example.json
-cargo run --bin magere -- recipe apply configs/recipes/register-gguf-example.json --registry artifacts/registry.json
+cd eval
+uv run --frozen python scripts/compare_runs.py --input tests/fixtures/multiblock_metrics.sample.json
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the manifest format, recipe pipeline, and crate layout.
+Open the Markdown report under `eval/reports/markdown/`. Each row pairs the
+`fp16_control` and `expert_only` results for one block. Deltas are treatment
+minus control. The fixture demonstrates the calculation. To evaluate your own
+experiment, supply a report with measurements from both arms.
 
-See [quantization evaluation](eval/README.md) for the artifact smoke, import, comparison, and matrix commands.
+## Validate a model and a recipe
+
+From the repository root, use stable Rust to check the example metadata.
+
+```bash
+cargo build --locked --bin magere
+cargo run --locked --bin magere -- validate manifests/examples/olmoe-1b-7b-instruct.json
+cargo run --locked --bin magere -- recipe validate configs/recipes/register-gguf-example.json
+```
+
+To register local files, set the paths in a copy of the manifest and point
+the recipe at that copy. See [registration and handoffs](docs/ARCHITECTURE.md#registration-and-handoffs)
+for the next steps.
+
+## Interpreting results
+
+Artifact checks inspect metadata and file availability. Smoke and matrix
+runs use a mock adapter. Use independently measured results for claims about
+model quality, memory use or speed. The importer and plotter preserve the
+distinction between reported observations and simulated results.
+
+[Peira](https://github.com/rmems/peira) handles post-training LLM evaluation.
+Training and GPU kernel development live in
+[Agoge Forger](https://github.com/rmems/agoge-forger) and
+[Myelin Accelerator](https://github.com/rmems/myelin-accelerator).

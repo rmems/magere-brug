@@ -1,16 +1,16 @@
-"""Shared names for unqualified GOZ1 rendering inputs."""
+"""Shared names for unqualified quantization rendering inputs."""
 
 from __future__ import annotations
 
-from magere_eval.goz_import import SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1
+from magere_eval.experiment_import import SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1
 
 
 SUPPORTED_VERSIONS = (1, "1", "v1", "1.0")
-GOZ_SCHEMAS = {SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1}
+EXPERIMENT_SCHEMAS = {SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1}
 ARMS = ("expert_only", "fp16_control")
-# Use declared GOZ1 units. The route schema's undeclared JS log base is rewritten
+# Use declared quantization units. The route schema's undeclared JS log base is rewritten
 # when a record is built. Legacy speed/VRAM presets are not in this allowlist.
-GOZ_METRICS = {
+EXPERIMENT_METRICS = {
     "route_top1_agreement": ("fraction", "Top-1 router agreement with FP16", "router"),
     "route_top2_agreement": (
         "fraction",

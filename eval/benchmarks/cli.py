@@ -8,7 +8,7 @@ from benchmarks.runner import run_benchmarks
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run the peira quantization benchmark harness."
+        description="Run a Magere-Brug quantization evaluation."
     )
     parser.add_argument(
         "--config",
@@ -38,7 +38,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=None,
         help=(
-            "Directory of corinth-canal SAAQ run artifacts "
+            "Directory of corinth-canal telemetry artifacts "
             "(latent_telemetry.csv, summary.json, run_manifest.json). "
             "Overrides telemetry.corinth_canal_dir / telemetry.corinth_canal_path in the config. "
             "Missing files are skipped."

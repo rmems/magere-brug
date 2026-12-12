@@ -106,3 +106,41 @@ def test_run_artifact_smoke_failure_creates_structured_failure_report() -> None:
         assert payload["result"]["failure_reason"] == "GGUF source artifact path does not exist"
         assert list((output_dir / "json").glob("*.artifact-smoke.json"))
         assert list((output_dir / "csv").glob("*.artifact-smoke.csv"))
+
+
+def test_binary_artifact_smoke_reports_only_metadata(tmp_path: Path) -> None:
+    from magere_eval.evidence import ExecutionKind, load_evidence
+
+    manifest = tmp_path / "manifest.json"
+    (tmp_path / "model.bin").write_bytes(b"fixture")
+    _write_json(manifest, {
+        "model_name": "binary-demo",
+        "source_artifact": {"format": "gguf", "path": "source.gguf"},
+        "generated_artifacts": [{"format": "binary", "status": "success", "path": "model.bin"}],
+    })
+    payload = run_artifact_smoke(manifest, tmp_path / "out", ["json"])
+    result = payload["result"]
+    assert result["status"] == "success"
+    assert result["runtime_format"] == "generated_binary"
+    assert result["sample_count"] == 0
+    assert result["generation_tokens"] is None
+    assert result["perplexity"] is None
+    evidence = load_evidence(payload["evidence"])
+    assert evidence.execution_kind is ExecutionKind.METADATA_ONLY
+    assert evidence.source_artifact_sha256
+    assert all(metric.value is None for metric in evidence.metrics)
+
+
+def test_missing_generated_file_cannot_pass_on_source(tmp_path: Path) -> None:
+    source = tmp_path / "source.gguf"
+    source.write_bytes(b"fixture")
+    manifest = tmp_path / "manifest.json"
+    _write_json(manifest, {
+        "model_name": "demo",
+        "source_artifact": {"format": "gguf", "path": source.name},
+        "generated_artifacts": [{"format": "ternary", "status": "partial", "path": "missing.bin"}],
+    })
+    result = run_artifact_smoke(manifest, tmp_path / "out", ["json"])["result"]
+    assert result["status"] == "failed"
+    assert result["generated_format"] == "ternary"
+    assert result["perplexity"] is None

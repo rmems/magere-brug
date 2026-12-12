@@ -15,5 +15,8 @@
     "awq": false,
     "gptq": false,
     "myelin_accelerator": false
+  },
+  "benchmark_linkage": {
+    "peira_config_path": "configs/benchmark.sample.json"
   }
 }

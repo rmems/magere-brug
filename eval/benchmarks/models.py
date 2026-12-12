@@ -57,70 +57,15 @@ class QuantizationRegistry:
 
 def default_quantization_registry() -> QuantizationRegistry:
     registry = QuantizationRegistry()
-    registry.register(
-        QuantizationProfile(
-            name="fp16",
-            precision="fp16",
-            format="baseline",
-            bits=16,
-            supported=True,
-            notes="Baseline FP16 evaluation path.",
-        )
+    profiles = (
+        QuantizationProfile("fp16", "fp16", "baseline", 16, True, "Baseline FP16 evaluation."),
+        QuantizationProfile("awq", "int4", "awq", 4, True, "Activation-aware weight quantization."),
+        QuantizationProfile("gptq", "int4", "gptq", 4, True, "GPTQ static quantization."),
+        QuantizationProfile("gguf", "int4", "gguf", 4, True, "GGUF quantized weights."),
+        QuantizationProfile("ternary", "int2", "ternary", 2, True, "Ternary weights in {-1, 0, +1}."),
     )
-    registry.register(
-        QuantizationProfile(
-            name="awq",
-            precision="int4",
-            format="awq",
-            bits=4,
-            supported=True,
-            notes="Activation-aware weight quantization.",
-        )
-    )
-    registry.register(
-        QuantizationProfile(
-            name="gptq",
-            precision="int4",
-            format="gptq",
-            bits=4,
-            supported=True,
-            notes="GPTQ static quantization.",
-        )
-    )
-    registry.register(
-        QuantizationProfile(
-            name="gguf",
-            precision="int4",
-            format="gguf",
-            bits=4,
-            supported=True,
-            notes="GGUF quantized weights.",
-        )
-    )
-    registry.register(
-        QuantizationProfile(
-            name="ternary",
-            precision="int2",
-            format="ternary",
-            bits=2,
-            supported=True,
-            notes="Ternary {-1,0,+1} weights (GOZ1 ternary payload without full SAAQ metadata).",
-        )
-    )
-    registry.register(
-        QuantizationProfile(
-            name="saaq",
-            precision="int2",
-            format="goz1",
-            bits=2,
-            supported=True,
-            notes=(
-                "SAAQ (Spiking Adaptive Activity Quantization) path for GOZ1 packs: "
-                "ternary_snn experts + preserve routers/norms; metrics often imported "
-                "from grok-ozempic experiments rather than full in-process inference."
-            ),
-        )
-    )
+    for profile in profiles:
+        registry.register(profile)
     return registry
 
 
@@ -224,7 +169,6 @@ class MockModelAdapter:
             "gptq": 0.83,
             "gguf": 0.82,
             "ternary": 0.78,
-            "saaq": 0.79,
         }
         return rates.get(self._profile.name, 0.8)
 

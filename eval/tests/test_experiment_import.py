@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from magere_eval.goz_import import (
+from magere_eval.experiment_import import (
     SCHEMA_MULTIBLOCK_V1,
     SCHEMA_ROUTE_PRESERVATION_V1,
-    GozExperimentKind,
-    GozImportError,
+    ExperimentKind,
+    ExperimentImportError,
     detect_experiment_kind,
-    import_goz_experiment,
+    import_experiment,
     write_import_reports,
 )
 
@@ -21,57 +21,64 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def test_detect_multiblock_kind() -> None:
-    raw = json.loads((FIXTURES / "goz_multiblock_metrics.sample.json").read_text())
-    assert detect_experiment_kind(raw) is GozExperimentKind.MULTIBLOCK
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
+    assert detect_experiment_kind(raw) is ExperimentKind.MULTIBLOCK
 
 
 def test_detect_route_preservation_kind() -> None:
-    raw = json.loads((FIXTURES / "goz_route_preservation.sample.json").read_text())
-    assert detect_experiment_kind(raw) is GozExperimentKind.ROUTE_PRESERVATION
+    raw = json.loads((FIXTURES / "route_preservation.sample.json").read_text())
+    assert detect_experiment_kind(raw) is ExperimentKind.ROUTE_PRESERVATION
+
+
+@pytest.mark.parametrize("fixture", ["multiblock_metrics", "route_preservation"])
+def test_import_preserves_only_reported_model_family(tmp_path: Path, fixture: str) -> None:
+    raw = json.loads((FIXTURES / f"{fixture}.sample.json").read_text())
+    path = tmp_path / "experiment.json"
+    raw["model_family"] = "olmoe"
+    path.write_text(json.dumps(raw))
+    assert {row.model_family for row in import_experiment(path).rows} == {"olmoe"}
+    del raw["model_family"]
+    path.write_text(json.dumps(raw))
+    assert {row.model_family for row in import_experiment(path).rows} == {None}
 
 
 def test_import_multiblock_rows() -> None:
-    path = FIXTURES / "goz_multiblock_metrics.sample.json"
-    result = import_goz_experiment(path)
-    assert result.kind is GozExperimentKind.MULTIBLOCK
+    path = FIXTURES / "multiblock_metrics.sample.json"
+    result = import_experiment(path)
+    assert result.kind is ExperimentKind.MULTIBLOCK
     assert result.schema == SCHEMA_MULTIBLOCK_V1
     # 2 blocks x 2 arms
     assert len(result.rows) == 4
 
-    b0_expert = next(
-        r for r in result.rows if r.block_index == 0 and r.arm == "expert_only"
-    )
+    by_arm = {(r.block_index, r.arm): r for r in result.rows}
+    b0_expert = by_arm[0, "expert_only"]
     assert b0_expert.route_top1_agreement == pytest.approx(1.0)
     assert b0_expert.route_top2_agreement == pytest.approx(1.0)
     assert b0_expert.block_output_cosine == pytest.approx(0.963572)
     assert b0_expert.resid_in_drift == pytest.approx(0.0)
     assert b0_expert.expert_load_js == pytest.approx(0.0)
-    assert b0_expert.scale_source == "pack_v2"
-    assert b0_expert.goz1_version == 3
+    assert b0_expert.scale_source == "per_tensor"
+    assert b0_expert.artifact_version == 3
     assert b0_expert.sparsity == pytest.approx(0.65)
     assert b0_expert.tokens == 128
     assert b0_expert.seed == 20260806
-    assert b0_expert.pack_basename == "block_000-attention_plus_expert.goz1"
+    assert b0_expert.pack_basename == "block_000-attention_plus_expert.bin"
 
-    b0_fp16 = next(
-        r for r in result.rows if r.block_index == 0 and r.arm == "fp16_control"
-    )
+    b0_fp16 = by_arm[0, "fp16_control"]
     assert b0_fp16.scale_source is None
-    assert b0_fp16.goz1_version is None
+    assert b0_fp16.artifact_version is None
     assert b0_fp16.sparsity is None
     assert b0_fp16.pack_basename is None
 
-    b1_expert = next(
-        r for r in result.rows if r.block_index == 1 and r.arm == "expert_only"
-    )
+    b1_expert = by_arm[1, "expert_only"]
     assert b1_expert.route_top1_agreement == pytest.approx(0.887695)
     assert b1_expert.resid_in_drift == pytest.approx(0.277)
 
 
 def test_import_multiblock_expert_only_four_blocks() -> None:
     """Compatibility fixture shaped like #68 expert-only chain (4 blocks)."""
-    path = FIXTURES / "goz_multiblock_expert_only_4block.sample.json"
-    result = import_goz_experiment(path, arms=("expert_only",))
+    path = FIXTURES / "multiblock_expert_only_4block.sample.json"
+    result = import_experiment(path, arms=("expert_only",))
     assert len(result.rows) == 4
     by_block = {r.block_index: r for r in result.rows}
     assert by_block[0].route_top1_agreement == pytest.approx(1.0)
@@ -105,7 +112,7 @@ def test_preserve_zero_top2_agreement() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "z.json"
         path.write_text(json.dumps(raw), encoding="utf-8")
-        row = import_goz_experiment(path, arms=("expert_only",)).rows[0]
+        row = import_experiment(path, arms=("expert_only",)).rows[0]
         assert row.route_top2_agreement == pytest.approx(0.0)
 
 
@@ -117,8 +124,8 @@ def test_reject_unsupported_schema_version() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "bad-ver.json"
         path.write_text(json.dumps(raw), encoding="utf-8")
-        with pytest.raises(GozImportError, match="unsupported peira_import_schema"):
-            import_goz_experiment(path)
+        with pytest.raises(ExperimentImportError, match="unsupported peira_import_schema"):
+            import_experiment(path)
 
 
 def _write_experiment(tmp: str, raw: dict) -> Path:
@@ -134,8 +141,8 @@ def test_reject_unsupported_version_under_prerename_key() -> None:
         "chain": {"per_block": [{"block": 0, "expert_only": {}}]},
     }
     with tempfile.TemporaryDirectory() as tmp:
-        with pytest.raises(GozImportError, match="unsupported peira_import_schema"):
-            import_goz_experiment(_write_experiment(tmp, raw))
+        with pytest.raises(ExperimentImportError, match="unsupported peira_import_schema"):
+            import_experiment(_write_experiment(tmp, raw))
 
 
 def test_prerename_version_key_does_not_override_schema_version() -> None:
@@ -146,20 +153,20 @@ def test_prerename_version_key_does_not_override_schema_version() -> None:
         "chain": {"per_block": [{"block": 0, "expert_only": {}}]},
     }
     with tempfile.TemporaryDirectory() as tmp:
-        with pytest.raises(GozImportError, match="unsupported peira_import_schema"):
-            import_goz_experiment(_write_experiment(tmp, raw))
+        with pytest.raises(ExperimentImportError, match="unsupported peira_import_schema"):
+            import_experiment(_write_experiment(tmp, raw))
 
 
-def test_malformed_prerename_version_is_goz_error_not_typeerror() -> None:
-    """An array under the pre-rename key must not traceback past GozImportError."""
+def test_malformed_prerename_version_is_experiment_error_not_typeerror() -> None:
+    """An array under the pre-rename key must not traceback past ExperimentImportError."""
     raw = {
         "peira_import_schema": 1,
         "combine_import_schema": [],
         "chain": {"per_block": [{"block": 0, "expert_only": {}}]},
     }
     with tempfile.TemporaryDirectory() as tmp:
-        with pytest.raises(GozImportError, match="unsupported peira_import_schema"):
-            import_goz_experiment(_write_experiment(tmp, raw))
+        with pytest.raises(ExperimentImportError, match="unsupported peira_import_schema"):
+            import_experiment(_write_experiment(tmp, raw))
 
 
 def test_reject_explicit_null_schema_version() -> None:
@@ -169,8 +176,8 @@ def test_reject_explicit_null_schema_version() -> None:
         "chain": {"per_block": [{"block": 0, "expert_only": {}}]},
     }
     with tempfile.TemporaryDirectory() as tmp:
-        with pytest.raises(GozImportError, match="unsupported peira_import_schema"):
-            import_goz_experiment(_write_experiment(tmp, raw))
+        with pytest.raises(ExperimentImportError, match="unsupported peira_import_schema"):
+            import_experiment(_write_experiment(tmp, raw))
 
 
 def test_null_version_falls_back_to_later_key() -> None:
@@ -184,29 +191,37 @@ def test_null_version_falls_back_to_later_key() -> None:
         },
     }
     with tempfile.TemporaryDirectory() as tmp:
-        result = import_goz_experiment(_write_experiment(tmp, raw), arms=("expert_only",))
+        result = import_experiment(_write_experiment(tmp, raw), arms=("expert_only",))
         assert len(result.rows) == 1
 
 
+@pytest.mark.parametrize("run_id", ["../outside", "nested/run", ""])
+def test_import_rejects_invalid_report_id(tmp_path: Path, run_id: str) -> None:
+    result = import_experiment(FIXTURES / "route_preservation.sample.json")
+    with pytest.raises(ExperimentImportError, match="run id"):
+        write_import_reports(result, tmp_path, run_id=run_id)
+    assert not list(tmp_path.iterdir())
+
+
 def test_reject_unsupported_report_format() -> None:
-    path = FIXTURES / "goz_route_preservation.sample.json"
-    result = import_goz_experiment(path)
+    path = FIXTURES / "route_preservation.sample.json"
+    result = import_experiment(path)
     with tempfile.TemporaryDirectory() as tmp:
-        with pytest.raises(GozImportError, match="unsupported report formats"):
+        with pytest.raises(ExperimentImportError, match="unsupported report formats"):
             write_import_reports(result, Path(tmp), formats=["xml"])
 
 
 def test_import_multiblock_arm_filter() -> None:
-    path = FIXTURES / "goz_multiblock_metrics.sample.json"
-    result = import_goz_experiment(path, arms=("expert_only",))
+    path = FIXTURES / "multiblock_metrics.sample.json"
+    result = import_experiment(path, arms=("expert_only",))
     assert len(result.rows) == 2
     assert all(r.arm == "expert_only" for r in result.rows)
 
 
 def test_import_route_preservation() -> None:
-    path = FIXTURES / "goz_route_preservation.sample.json"
-    result = import_goz_experiment(path)
-    assert result.kind is GozExperimentKind.ROUTE_PRESERVATION
+    path = FIXTURES / "route_preservation.sample.json"
+    result = import_experiment(path)
+    assert result.kind is ExperimentKind.ROUTE_PRESERVATION
     assert result.schema == SCHEMA_ROUTE_PRESERVATION_V1
     assert len(result.rows) == 1
     row = result.rows[0]
@@ -217,8 +232,8 @@ def test_import_route_preservation() -> None:
     assert row.block_output_cosine == pytest.approx(0.8492034016757434)
     assert row.resid_in_drift == pytest.approx(0.5341102824225851)
     assert row.expert_load_js == pytest.approx(0.11021330045422195)
-    assert row.scale_source == "legacy_oracle"
-    assert row.goz1_version == 1
+    assert row.scale_source == "least_squares"
+    assert row.artifact_version == 1
     assert row.tokens == 256
 
 
@@ -226,13 +241,13 @@ def test_unknown_shape_fails() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "bad.json"
         path.write_text(json.dumps({"hello": "world"}), encoding="utf-8")
-        with pytest.raises(GozImportError, match="unknown"):
-            import_goz_experiment(path)
+        with pytest.raises(ExperimentImportError, match="unknown"):
+            import_experiment(path)
 
 
 def test_write_import_reports() -> None:
-    path = FIXTURES / "goz_multiblock_metrics.sample.json"
-    result = import_goz_experiment(path, arms=("expert_only",))
+    path = FIXTURES / "multiblock_metrics.sample.json"
+    result = import_experiment(path, arms=("expert_only",))
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         written = write_import_reports(
@@ -242,7 +257,7 @@ def test_write_import_reports() -> None:
         assert written["csv"].is_file()
         payload = json.loads(written["json"].read_text(encoding="utf-8"))
         assert payload["run"]["run_id"] == "test-run-1"
-        assert payload["benchmark_linkage"]["grok_ozempic_report_path"]
+        assert payload["benchmark_linkage"]["report_path"]
         assert len(payload["results"]) == 2
         assert payload["results"][0]["route_top1_agreement"] == pytest.approx(1.0)
         csv_text = written["csv"].read_text(encoding="utf-8")
@@ -251,9 +266,9 @@ def test_write_import_reports() -> None:
 
 
 def test_cli_main(tmp_path: Path) -> None:
-    from scripts.import_goz_experiment import main
+    from scripts.import_experiment import main
 
-    src = FIXTURES / "goz_route_preservation.sample.json"
+    src = FIXTURES / "route_preservation.sample.json"
     out = tmp_path / "reports"
     rc = main(
         [
@@ -266,5 +281,5 @@ def test_cli_main(tmp_path: Path) -> None:
         ]
     )
     assert rc == 0
-    assert (out / "json" / "cli-test.goz-import.json").is_file()
-    assert (out / "csv" / "cli-test.goz-import.csv").is_file()
+    assert (out / "json" / "cli-test.experiment-import.json").is_file()
+    assert (out / "csv" / "cli-test.experiment-import.csv").is_file()

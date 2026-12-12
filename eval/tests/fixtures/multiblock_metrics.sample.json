@@ -2,7 +2,7 @@
   "provenance": {
     "issue": "GH #68 / Linear RM-255",
     "agent": "fixture",
-    "scale_policy": "GOZ1 v3 pack-only"
+    "scale_policy": "per-tensor scales"
   },
   "chain": {
     "blocks": [0, 1],
@@ -13,7 +13,7 @@
       {
         "block": 0,
         "expert_only": {
-          "label": "goz1_expert_ternary_only",
+          "label": "expert_ternary_only",
           "seconds": 1.5,
           "block_output_cosine": 0.963572,
           "residual_drift_relative_norm": 0.0,
@@ -36,7 +36,7 @@
       {
         "block": 1,
         "expert_only": {
-          "label": "goz1_expert_ternary_only",
+          "label": "expert_ternary_only",
           "seconds": 1.6,
           "block_output_cosine": 0.945765,
           "residual_drift_relative_norm": 0.277,
@@ -60,10 +60,10 @@
     "pack_provenance": [
       {
         "block": 0,
-        "pack": "block_000-attention_plus_expert.goz1",
+        "pack": "block_000-attention_plus_expert.bin",
         "container_versions": [3],
         "scale_sources": {
-          "block_000.slot_00.moe_expert.gate": "pack_v2"
+          "block_000.slot_00.moe_expert.gate": "per_tensor"
         },
         "ternary_scales": {
           "block_000.slot_00.moe_expert.gate": {
@@ -72,15 +72,15 @@
           }
         },
         "pack_metadata": {
-          "oz.quantization_version": 3
+          "artifact_version": 3
         }
       },
       {
         "block": 1,
-        "pack": "block_001-attention_plus_expert.goz1",
+        "pack": "block_001-attention_plus_expert.bin",
         "container_versions": [3],
         "scale_sources": {
-          "block_001.slot_00.moe_expert.gate": "pack_v2"
+          "block_001.slot_00.moe_expert.gate": "per_tensor"
         },
         "ternary_scales": {
           "block_001.slot_00.moe_expert.gate": {
@@ -89,7 +89,7 @@
           }
         },
         "pack_metadata": {
-          "oz.quantization_version": 3
+          "artifact_version": 3
         }
       }
     ]

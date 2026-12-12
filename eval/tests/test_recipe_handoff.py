@@ -3,13 +3,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import struct
 import subprocess  # nosec B404 - exercise the checked-out Rust CLI.
 
 import pytest
 
 from benchmarks.artifact_smoke import run_artifact_smoke
-from magere_eval.manifest import load_manifest, sniff_magere_goz1_header
+from magere_eval.manifest import load_manifest
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -32,10 +31,10 @@ def _native_manifest(source: str) -> dict:
         },
         "source_artifact": {"format": "gguf", "path": source},
         "generated_artifact": {
-            "format": "goz1",
+            "format": "ternary",
             "status": "success",
             "version": 1,
-            "path": "model.goz1",
+            "path": "model.ternary",
         },
         "quantization": {"method": "ternary", "bits": 2},
     }
@@ -69,27 +68,28 @@ def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
         load_manifest(handoff_path)
 
 
-def test_recipe_apply_handoff_runs_goz1_smoke(tmp_path: Path) -> None:
+@pytest.mark.parametrize("target", ["quantization_eval", "combine_for_ai"])
+def test_recipe_apply_handoff_runs_ternary_smoke(tmp_path: Path, target: str) -> None:
     if os.environ.get("MAGERE_EVAL_TEST_RUST") != "1":
         pytest.skip("set MAGERE_EVAL_TEST_RUST=1 after building the workspace CLI")
     executable = "magere.exe" if os.name == "nt" else "magere"
     binary = Path(__file__).resolve().parents[2] / "target" / "debug" / executable
 
     (tmp_path / "model.gguf").write_bytes(b"fixture")
-    pack = tmp_path / "model.goz1"
-    header = struct.pack("<4sIIQ", b"GOZ1", 1, 1, 20)
-    tensor = struct.pack("<HcBBQQQ", 1, b"w", 1, 1, 1, 2, 49)
-    pack.write_bytes(header + tensor + b"\x00\x00")
+    pack = tmp_path / "model.ternary"
+    pack.write_bytes(b"fixture")
     manifest_path = tmp_path / "native.json"
     _write_json(manifest_path, _native_manifest("model.gguf"))
     _write_json(tmp_path / "recipe.json", {
         "recipe_id": "register-to-eval",
         "type": "register",
         "inputs": {"source_manifest": "native.json"},
-        "handoff": {"combine_for_ai": {"enabled": True, "status": "ready"}},
+        "handoff": {target: {"enabled": True, "status": "ready"}},
     })
     subprocess.run(  # nosec B603 - fixed workspace executable, fixed arguments, no shell.
-        [binary, "recipe", "apply", "recipe.json", "--registry", "out/registry.json"],
+        ["magere", "recipe", "apply", "recipe.json", "--registry", "out/registry.json"],
+        executable=binary,
+        timeout=30,
         cwd=tmp_path,
         check=True,
     )
@@ -99,18 +99,10 @@ def test_recipe_apply_handoff_runs_goz1_smoke(tmp_path: Path) -> None:
     assert handoff["benchmark_linkage"]["status"] == "ready"
     result = run_artifact_smoke(handoff_path, tmp_path / "reports", ["json", "csv"])["result"]
     assert result["status"] == "success"
-    assert result["runtime_format"] == "generated_goz1"
+    assert result["runtime_format"] == "generated_ternary"
     assert Path(result["artifact_path"]).samefile(pack)
-    assert result["goz1_tensor_count"] == 1
-    assert result["goz1_meta_count"] is None
 
-    pack.write_bytes(header)
+    pack.unlink()
     failed = run_artifact_smoke(handoff_path, tmp_path / "reports", ["json"])["result"]
     assert failed["status"] == "failed"
-    assert "tensor table" in failed["failure_reason"]
-
-
-def test_native_pack_rejects_legacy_header(tmp_path: Path) -> None:
-    pack = tmp_path / "archive.goz1"
-    pack.write_bytes(struct.pack("<4sIQQ", b"GOZ1", 1, 0, 0))
-    assert not sniff_magere_goz1_header(pack).valid
+    assert "Generated artifact path" in failed["failure_reason"]

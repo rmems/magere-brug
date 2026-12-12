@@ -23,13 +23,13 @@ from benchmarks.telemetry import (
 
 SAMPLE_CORINTH = {
     "artifact_version": "0.1.0",
-    "experiment_id": "saaq-lambda-001",
+    "experiment_id": "snn-telemetry-001",
     "routing_entropy": 2.718,
     "spike_density": 0.42,
     "event_rate": 150.0,
     "latent_stability": 0.95,
     "dv_dt_reductions": 0.12,
-    "raw_path": "experiments/saaq-lambda-001/routing.json",
+    "raw_path": "experiments/snn-telemetry-001/routing.json",
 }
 
 SAMPLE_MYELIN = {
@@ -42,6 +42,26 @@ SAMPLE_MYELIN = {
     "throughput_tops": 125.0,
     "raw_path": "experiments/myelin-conv2d-001/benchmark.json",
 }
+
+
+def test_cuda_version_uses_compiler_when_driver_probe_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from benchmarks import telemetry
+
+    calls = []
+
+    def probe(args, *, executable, **_options):
+        calls.append((executable, args))
+        if args == ["nvidia-smi"]:
+            raise OSError("driver unavailable")
+        return "Cuda compilation tools, release 12.4, V12.4.1"
+
+    monkeypatch.setattr(telemetry.shutil, "which", lambda name: f"/tools/{name}")
+    monkeypatch.setattr(telemetry.subprocess, "check_output", probe)
+    assert telemetry._collect_cuda_version() == "12.4"
+    assert calls == [
+        ("/tools/nvidia-smi", ["nvidia-smi"]),
+        ("/tools/nvcc", ["nvcc", "--version"]),
+    ]
 
 
 def test_system_snapshot_fields() -> None:
@@ -148,7 +168,7 @@ def test_write_telemetry_json() -> None:
 def test_corinth_canal_from_dict() -> None:
     artifact = CorinthCanalArtifact.from_dict(SAMPLE_CORINTH)
     assert artifact.artifact_version == "0.1.0"
-    assert artifact.experiment_id == "saaq-lambda-001"
+    assert artifact.experiment_id == "snn-telemetry-001"
     assert artifact.routing_entropy == 2.718
     assert artifact.spike_density == 0.42
     assert artifact.dv_dt_reductions == 0.12
@@ -160,7 +180,7 @@ def test_corinth_canal_from_file() -> None:
         tmp_path = Path(tmp.name)
     try:
         artifact = CorinthCanalArtifact.from_file(tmp_path)
-        assert artifact.experiment_id == "saaq-lambda-001"
+        assert artifact.experiment_id == "snn-telemetry-001"
     finally:
         tmp_path.unlink()
 
@@ -282,10 +302,8 @@ def test_load_fixture_files() -> None:
     assert corinth_path.exists(), f"missing fixture: {corinth_path}"
     assert myelin_path.exists(), f"missing fixture: {myelin_path}"
     c = CorinthCanalArtifact.from_file(corinth_path)
-    assert c.experiment_id == "saaq-lambda-001"
+    assert c.experiment_id == "snn-telemetry-001"
     assert c.firing_rate == pytest.approx(7.3875)
-    assert c.saaq_rule == "SaaqV1_5SqrtRate"
-    assert c.saaq_delta_q_trajectory[-1] == pytest.approx(0.296199)
     m = MyelinAcceleratorArtifact.from_file(myelin_path)
     assert m.benchmark_id == "myelin-conv2d-001"
 
@@ -307,5 +325,5 @@ def test_telemetry_to_row_empty_matches_populated_keys() -> None:
     populated = telemetry_to_row(TelemetrySnapshot(system=system))
     assert set(empty) == set(populated)
     assert "telemetry_firing_rate" in empty
-    assert "telemetry_saaq_delta_q" in empty
+    assert "telemetry_membrane_dv_dt" in empty
     assert empty["telemetry_firing_rate"] is None

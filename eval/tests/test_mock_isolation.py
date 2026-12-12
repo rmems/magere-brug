@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import struct
 from pathlib import Path
 
 import pytest
@@ -14,7 +13,6 @@ from benchmarks.models import (
     build_model_adapter,
     default_quantization_registry,
 )
-from magere_eval.manifest import GOZ1_MAGIC
 from magere_eval.evidence import Capability, ExecutionKind, MetricStatus, load_evidence
 
 
@@ -41,7 +39,7 @@ def test_unknown_profile_without_override_has_no_preset() -> None:
 
 
 def test_mock_adapter_declares_capabilities_independent_of_profile() -> None:
-    profile = default_quantization_registry().get("saaq")
+    profile = default_quantization_registry().get("ternary")
     adapter = build_model_adapter(ModelSpec("mock", "m"), profile)
     assert isinstance(adapter, MockModelAdapter)
     assert adapter.execution_kind is ExecutionKind.MOCK
@@ -50,13 +48,13 @@ def test_mock_adapter_declares_capabilities_independent_of_profile() -> None:
     assert Capability.TOOL_EXECUTION not in adapter.capabilities
 
 
-def test_header_only_goz1_smoke_claims_no_performance(tmp_path: Path) -> None:
+def test_metadata_only_gguf_smoke_claims_no_performance(tmp_path: Path) -> None:
     from benchmarks.artifact_smoke import run_artifact_smoke
     manifest = tmp_path / "manifest.json"
-    pack = tmp_path / "pack.goz1"
-    pack.write_bytes(struct.pack("<IIQQ", GOZ1_MAGIC, 3, 0, 0))
+    pack = tmp_path / "pack.gguf"
+    pack.write_bytes(b"fixture")
     manifest.write_text(
-        json.dumps({"model_name": "goz-demo", "source_artifact": {"format": "goz1", "path": str(pack)}}),
+        json.dumps({"model_name": "gguf-demo", "source_artifact": {"format": "gguf", "path": str(pack)}}),
         encoding="utf-8",
     )
     payload = run_artifact_smoke(manifest, tmp_path / "out", ["json", "csv"])
@@ -160,12 +158,11 @@ def test_artifact_hash_is_bounded_and_skipped_on_failure(tmp_path: Path) -> None
     assert _file_sha256(str(big), max_bytes=4096) is not None
     assert artifact_smoke.SMOKE_HASH_MAX_BYTES >= 1 << 20
 
-    # A failed run (bad GOZ1 header) never hashes the artifact.
-    bad = tmp_path / "bad.goz1"
-    bad.write_bytes(b"not a goz1 pack")
+    # A failed run never hashes the missing artifact.
+    bad = tmp_path / "bad.gguf"
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
-        json.dumps({"model_name": "g", "source_artifact": {"format": "goz1", "path": str(bad)}}),
+        json.dumps({"model_name": "g", "source_artifact": {"format": "gguf", "path": str(bad)}}),
         encoding="utf-8",
     )
     payload = run_artifact_smoke(manifest, tmp_path / "out", ["json"])

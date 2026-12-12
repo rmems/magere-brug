@@ -80,10 +80,10 @@ def test_json_safe_leaves_non_float_values_alone() -> None:
 
 def test_import_report_of_a_nan_metric_is_valid_json(tmp_path: Path) -> None:
     """End-to-end: a NaN cosine upstream must not corrupt the import report."""
-    from magere_eval.goz_import import import_goz_experiment, write_import_reports
+    from magere_eval.experiment_import import import_experiment, write_import_reports
 
     payload = json.loads(
-        (FIXTURES / "goz_multiblock_metrics.sample.json").read_text(encoding="utf-8")
+        (FIXTURES / "multiblock_metrics.sample.json").read_text(encoding="utf-8")
     )
     payload["chain"]["per_block"][0]["expert_only"]["block_output_cosine"] = float("nan")
     source = tmp_path / "nan-metrics.json"
@@ -91,7 +91,7 @@ def test_import_report_of_a_nan_metric_is_valid_json(tmp_path: Path) -> None:
     source.write_text(json.dumps(payload), encoding="utf-8")
 
     written = write_import_reports(
-        import_goz_experiment(source), tmp_path, run_id="nan-import", formats=["json"]
+        import_experiment(source), tmp_path, run_id="nan-import", formats=["json"]
     )
     report = _strict_load(written["json"])
     cosines = [row["block_output_cosine"] for row in report["results"]]

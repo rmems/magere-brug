@@ -3,8 +3,7 @@ use crate::manifest::Manifest;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// A reference is treated as a filesystem path when it names a JSON file;
-/// anything else is a registry id resolved elsewhere.
+/// Recipe inputs must reference a JSON manifest file.
 pub(crate) fn reference_is_manifest_path(reference: &str) -> bool {
     reference.ends_with(".json")
 }
@@ -77,17 +76,12 @@ impl Recipe {
     /// unresolvable references are skipped (validation reports those as errors).
     pub fn resolved_references(&self) -> Vec<(String, PathBuf)> {
         let mut out = Vec::new();
-        for (label, reference) in [
-            ("inputs.source_manifest", self.source_manifest_ref()),
-            ("inputs.goz1_ref", self.goz1_ref()),
-        ] {
-            if let Some(reference) = reference
-                && reference_is_manifest_path(reference)
-                && !reference_escapes_upward(reference)
-                && let Some(resolved) = self.resolve_reference(reference)
-            {
-                out.push((label.to_string(), resolved));
-            }
+        if let Some(reference) = self.source_manifest_ref()
+            && reference_is_manifest_path(reference)
+            && !reference_escapes_upward(reference)
+            && let Some(resolved) = self.resolve_reference(reference)
+        {
+            out.push(("inputs.source_manifest".to_string(), resolved));
         }
         out
     }
@@ -100,8 +94,7 @@ impl Recipe {
         if !reference_is_manifest_path(reference) {
             return Err(format!(
                 "{label} '{reference}' must name a manifest path ending in '.json'; \
-                 `magere recipe validate` does not resolve registry ids. `magere pack-goz1` \
-                 looks a slug or manifest_id up in the selected registry"
+                 magere recipe validate does not resolve registry ids"
             ));
         }
 
@@ -192,27 +185,6 @@ impl Recipe {
 
     fn search_boundary<'a>(&self, dir: &'a Path) -> Option<&'a Path> {
         dir.ancestors().find(|ancestor| is_repo_root(ancestor))
-    }
-
-    /// Whether the recipe lives inside a repository checkout (a `.git` or
-    /// `Cargo.lock` boundary). References that resolve nowhere inside such a
-    /// checkout must not fall back to the process working directory — that
-    /// could silently load a same-named file from a different checkout.
-    pub(crate) fn inside_repository(&self) -> bool {
-        let dir = self
-            .source_path
-            .as_deref()
-            .and_then(Path::parent)
-            // A bare `pack.json` has an empty parent; `resolve_reference`
-            // treats that as the working directory, so check the same dir —
-            // otherwise `pack.json` and `./pack.json` disagree.
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .or_else(|| std::env::current_dir().ok());
-        let Some(dir) = dir.and_then(|dir| dir.canonicalize().ok()) else {
-            return false;
-        };
-        dir.ancestors().any(is_repo_root)
     }
 }
 

@@ -12,7 +12,7 @@ from typing import Any
 
 from benchmarks.corinth_canal import CorinthCanalRun, load_corinth_canal, try_load_corinth_canal
 from benchmarks.jsonio import write_json
-from benchmarks.metrics import SaaqMetricOverlay
+from benchmarks.metrics import SnnMetricOverlay
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class GPUMetrics:
 
 @dataclass(frozen=True)
 class RoutingMetrics:
-    """Neuromorphic / SAAQ routing metrics."""
+    """Neuromorphic / SNN routing metrics."""
 
     routing_entropy: float | None = None
     spike_density: float | None = None
@@ -56,11 +56,7 @@ class RoutingMetrics:
     dv_dt_reductions: float | None = None
     event_rate: float | None = None
     firing_rate: float | None = None
-    membrane_pressure: float | None = None
-    saaq_delta_q: float | None = None
-    saaq_delta_q_last: float | None = None
-    saaq_delta_q_legacy: float | None = None
-    saaq_delta_q_v15: float | None = None
+    membrane_dv_dt: float | None = None
 
 
 @dataclass(frozen=True)
@@ -73,11 +69,7 @@ class TelemetrySnapshot:
     kernel_occupancy: float | None = None
     vram_bandwidth_gbps: float | None = None
     notes: str | None = None
-    saaq_rule: str | None = None
-    saaq_model_family: str | None = None
-    saaq_delta_q_trajectory: tuple[float, ...] | None = None
-    saaq_delta_q_legacy_trajectory: tuple[float, ...] | None = None
-    saaq_delta_q_v15_trajectory: tuple[float, ...] | None = None
+    model_family: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -117,24 +109,26 @@ def collect_system_snapshot() -> SystemSnapshot:
     )
 
 
-def _version_probe(name: str, *args: str) -> str:
-    executable = shutil.which(name)
-    if executable is None:
-        return ""
-    try:
-        return subprocess.check_output(  # nosec B603 - fixed probe commands, no shell.
-            [executable, *args], text=True, stderr=subprocess.DEVNULL, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return ""
-
-
 def _collect_cuda_version() -> str | None:
-    _, _, smi_version = _version_probe("nvidia-smi").partition("CUDA Version:")
-    if parts := smi_version.split():
-        return parts[0]
-    _, _, nvcc_version = _version_probe("nvcc", "--version").partition("release ")
-    return nvcc_version.partition(",")[0].strip() or None
+    """Prefer the driver report, falling back to the installed compiler."""
+    if smi := shutil.which("nvidia-smi"):
+        try:
+            report = subprocess.check_output(  # nosec B603 B607 - resolved executable, fixed arguments.
+                ["nvidia-smi"], executable=smi, text=True, stderr=subprocess.DEVNULL, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            report = ""
+        if parts := report.partition("CUDA Version:")[2].split():
+            return parts[0]
+    if nvcc := shutil.which("nvcc"):
+        try:
+            report = subprocess.check_output(  # nosec B603 B607 - resolved executable, fixed arguments.
+                ["nvcc", "--version"], executable=nvcc, text=True, stderr=subprocess.DEVNULL, timeout=5,
+            )
+            return report.partition("release ")[2].partition(",")[0].strip() or None
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            return None
+    return None
 
 
 def _optional_metric[T](read: Callable[[], T]) -> T | None:
@@ -240,7 +234,7 @@ def collect_telemetry_snapshot() -> TelemetrySnapshot:
 
 @dataclass(frozen=True)
 class CorinthCanalArtifact:
-    """Compatibility hook for corinth-canal SAAQ / telemetry output files."""
+    """Compatibility hook for corinth-canal SNN / telemetry output files."""
 
     artifact_version: str
     experiment_id: str
@@ -251,17 +245,7 @@ class CorinthCanalArtifact:
     dv_dt_reductions: float | None = None
     raw_path: str | None = None
     firing_rate: float | None = None
-    membrane_pressure: float | None = None
     membrane_dv_dt: float | None = None
-    saaq_delta_q: float | None = None
-    saaq_delta_q_last: float | None = None
-    saaq_delta_q_legacy: float | None = None
-    saaq_delta_q_v15: float | None = None
-    saaq_delta_q_trajectory: tuple[float, ...] = ()
-    saaq_delta_q_legacy_trajectory: tuple[float, ...] = ()
-    saaq_delta_q_v15_trajectory: tuple[float, ...] = ()
-    saaq_rule: str | None = None
-    saaq_primary_rule: str | None = None
     model_family: str | None = None
     model_slug: str | None = None
     ticks_completed: int | None = None
@@ -280,24 +264,8 @@ class CorinthCanalArtifact:
             dv_dt_reductions=raw.get("dv_dt_reductions"),
             raw_path=raw.get("raw_path"),
             firing_rate=raw.get("firing_rate"),
-            membrane_pressure=raw.get("membrane_pressure"),
             membrane_dv_dt=raw.get("membrane_dv_dt"),
-            saaq_delta_q=raw.get("saaq_delta_q", raw.get("saaq_delta_q_mean")),
-            saaq_delta_q_last=raw.get("saaq_delta_q_last"),
-            saaq_delta_q_legacy=raw.get("saaq_delta_q_legacy"),
-            saaq_delta_q_v15=raw.get("saaq_delta_q_v15"),
-            saaq_delta_q_trajectory=_tuple_floats(
-                raw.get("delta_q_trajectory") or raw.get("saaq_delta_q_trajectory")
-            ),
-            saaq_delta_q_legacy_trajectory=_tuple_floats(
-                raw.get("delta_q_legacy_trajectory") or raw.get("saaq_delta_q_legacy_trajectory")
-            ),
-            saaq_delta_q_v15_trajectory=_tuple_floats(
-                raw.get("delta_q_v15_trajectory") or raw.get("saaq_delta_q_v15_trajectory")
-            ),
-            saaq_rule=raw.get("saaq_rule"),
-            saaq_primary_rule=raw.get("saaq_primary_rule"),
-            model_family=raw.get("model_family") or raw.get("saaq_model_family"),
+            model_family=raw.get("model_family"),
             model_slug=raw.get("model_slug"),
             ticks_completed=raw.get("ticks_completed"),
             latent_rows=raw.get("latent_rows"),
@@ -315,17 +283,7 @@ class CorinthCanalArtifact:
             dv_dt_reductions=run.dv_dt_reductions,
             raw_path=run.raw_path,
             firing_rate=run.firing_rate,
-            membrane_pressure=run.membrane_pressure,
             membrane_dv_dt=run.membrane_dv_dt,
-            saaq_delta_q=run.saaq_delta_q,
-            saaq_delta_q_last=run.saaq_delta_q_last,
-            saaq_delta_q_legacy=run.saaq_delta_q_legacy,
-            saaq_delta_q_v15=run.saaq_delta_q_v15,
-            saaq_delta_q_trajectory=run.saaq_delta_q_trajectory,
-            saaq_delta_q_legacy_trajectory=run.saaq_delta_q_legacy_trajectory,
-            saaq_delta_q_v15_trajectory=run.saaq_delta_q_v15_trajectory,
-            saaq_rule=run.saaq_rule,
-            saaq_primary_rule=run.saaq_primary_rule,
             model_family=run.model_family,
             model_slug=run.model_slug,
             ticks_completed=run.ticks_completed,
@@ -348,15 +306,10 @@ class CorinthCanalArtifact:
             return None
         return CorinthCanalArtifact.from_run(run)
 
-    def to_saaq_overlay(self) -> SaaqMetricOverlay:
-        return SaaqMetricOverlay(
+    def to_snn_overlay(self) -> SnnMetricOverlay:
+        return SnnMetricOverlay(
             firing_rate=self.firing_rate,
-            membrane_pressure=self.membrane_pressure,
-            saaq_delta_q=self.saaq_delta_q,
-            saaq_delta_q_last=self.saaq_delta_q_last,
-            saaq_delta_q_legacy=self.saaq_delta_q_legacy,
-            saaq_delta_q_v15=self.saaq_delta_q_v15,
-            saaq_rule=self.saaq_rule,
+            membrane_dv_dt=self.membrane_dv_dt,
             spike_density=self.spike_density,
         )
 
@@ -423,15 +376,7 @@ def _merge_corinth(telemetry: TelemetrySnapshot, corinth: CorinthCanalArtifact) 
         kernel_occupancy=telemetry.kernel_occupancy,
         vram_bandwidth_gbps=telemetry.vram_bandwidth_gbps,
         notes=notes,
-        saaq_rule=_coalesce(corinth.saaq_rule, telemetry.saaq_rule),
-        saaq_model_family=_coalesce(corinth.model_family, telemetry.saaq_model_family),
-        saaq_delta_q_trajectory=corinth.saaq_delta_q_trajectory or telemetry.saaq_delta_q_trajectory,
-        saaq_delta_q_legacy_trajectory=(
-            corinth.saaq_delta_q_legacy_trajectory or telemetry.saaq_delta_q_legacy_trajectory
-        ),
-        saaq_delta_q_v15_trajectory=(
-            corinth.saaq_delta_q_v15_trajectory or telemetry.saaq_delta_q_v15_trajectory
-        ),
+        model_family=_coalesce(corinth.model_family, telemetry.model_family),
     )
 
 
@@ -443,11 +388,7 @@ def _routing_from_corinth(base: RoutingMetrics, corinth: CorinthCanalArtifact) -
         dv_dt_reductions=_coalesce(corinth.dv_dt_reductions, base.dv_dt_reductions),
         event_rate=_coalesce(corinth.event_rate, base.event_rate),
         firing_rate=_coalesce(corinth.firing_rate, base.firing_rate),
-        membrane_pressure=_coalesce(corinth.membrane_pressure, base.membrane_pressure),
-        saaq_delta_q=_coalesce(corinth.saaq_delta_q, base.saaq_delta_q),
-        saaq_delta_q_last=_coalesce(corinth.saaq_delta_q_last, base.saaq_delta_q_last),
-        saaq_delta_q_legacy=_coalesce(corinth.saaq_delta_q_legacy, base.saaq_delta_q_legacy),
-        saaq_delta_q_v15=_coalesce(corinth.saaq_delta_q_v15, base.saaq_delta_q_v15),
+        membrane_dv_dt=_coalesce(corinth.membrane_dv_dt, base.membrane_dv_dt),
     )
 
 
@@ -461,11 +402,7 @@ def _merge_myelin(
         kernel_occupancy=_coalesce(myelin.kernel_occupancy, telemetry.kernel_occupancy),
         vram_bandwidth_gbps=_coalesce(myelin.vram_bandwidth_gbps, telemetry.vram_bandwidth_gbps),
         notes=telemetry.notes,
-        saaq_rule=telemetry.saaq_rule,
-        saaq_model_family=telemetry.saaq_model_family,
-        saaq_delta_q_trajectory=telemetry.saaq_delta_q_trajectory,
-        saaq_delta_q_legacy_trajectory=telemetry.saaq_delta_q_legacy_trajectory,
-        saaq_delta_q_v15_trajectory=telemetry.saaq_delta_q_v15_trajectory,
+        model_family=telemetry.model_family,
     )
 
 
@@ -482,19 +419,7 @@ def telemetry_to_dict(telemetry: TelemetrySnapshot) -> dict[str, Any]:
     if telemetry.gpu_metrics:
         d["gpu_metrics"] = [asdict(g) for g in telemetry.gpu_metrics]
     d.update(asdict(telemetry.routing or RoutingMetrics()))
-    d["saaq_rule"] = telemetry.saaq_rule
-    d["saaq_model_family"] = telemetry.saaq_model_family
-    d["saaq_delta_q_trajectory"] = (
-        list(telemetry.saaq_delta_q_trajectory) if telemetry.saaq_delta_q_trajectory else None
-    )
-    d["saaq_delta_q_legacy_trajectory"] = (
-        list(telemetry.saaq_delta_q_legacy_trajectory)
-        if telemetry.saaq_delta_q_legacy_trajectory
-        else None
-    )
-    d["saaq_delta_q_v15_trajectory"] = (
-        list(telemetry.saaq_delta_q_v15_trajectory) if telemetry.saaq_delta_q_v15_trajectory else None
-    )
+    d["model_family"] = telemetry.model_family
     d["kernel_occupancy"] = telemetry.kernel_occupancy
     d["vram_bandwidth_gbps"] = telemetry.vram_bandwidth_gbps
     d["telemetry_notes"] = telemetry.notes
@@ -513,15 +438,3 @@ def write_telemetry_json(path: Path, telemetry: TelemetrySnapshot) -> None:
 
 def _coalesce(new: Any, old: Any) -> Any:
     return new if new is not None else old
-
-
-def _tuple_floats(value: Any) -> tuple[float, ...]:
-    if not isinstance(value, (list, tuple)):
-        return ()
-    out: list[float] = []
-    for item in value:
-        try:
-            out.append(float(item))
-        except (TypeError, ValueError):
-            continue
-    return tuple(out)

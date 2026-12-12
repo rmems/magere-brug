@@ -218,7 +218,7 @@ def load_experiment_json(path: Path) -> dict[str, Any]:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ExperimentImportError(f"cannot read experiment file: {exc}") from exc
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ExperimentImportError(f"invalid JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise ExperimentImportError("experiment root must be a JSON object")

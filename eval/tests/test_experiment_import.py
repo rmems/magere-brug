@@ -250,6 +250,13 @@ def test_route_control_keeps_measurements_without_quantization_metadata(tmp_path
     assert all(getattr(row, field) is None for field in PACK_PROVENANCE_FIELDS)
 
 
+def test_binary_artifact_is_rejected_as_invalid_experiment_json(tmp_path: Path) -> None:
+    path = tmp_path / "model.bin"
+    path.write_bytes(b"\xff\x00")
+    with pytest.raises(ExperimentImportError, match="invalid JSON"):
+        import_experiment(path)
+
+
 def test_unknown_shape_fails() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "bad.json"

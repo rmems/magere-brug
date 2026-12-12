@@ -1,6 +1,6 @@
 {
   "batch": "A",
-  "description": "Local GGUF routing targets for SAAQ experiments",
+  "description": "Local GGUF routing targets for quantization evaluation",
   "created_at": "2026-05-26T00:00:00Z",
   "models": [
     {

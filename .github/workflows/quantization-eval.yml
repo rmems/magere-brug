@@ -1,0 +1,38 @@
+name: Quantization Eval Smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  eval-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - name: Build magere
+        run: cargo build --locked --bin magere
+      - name: Lint and test the migrated lanes
+        working-directory: eval
+        env:
+          MAGERE_EVAL_TEST_RUST: "1"
+        run: |
+          uv sync --frozen --extra plots
+          uv run --frozen --extra plots ruff check .
+          uv run --frozen --extra plots pytest -q
+      - name: Smoke the command-line runners
+        working-directory: eval
+        run: |
+          bash scripts/run_smoke_benchmark.sh configs/manifests/safetensors_hf.sample.json --output-dir "$RUNNER_TEMP/quant-smoke"
+          uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json --output-dir "$RUNNER_TEMP/matrix"
+          uv run --frozen python scripts/import_experiment.py --input tests/fixtures/multiblock_metrics.sample.json --output-dir "$RUNNER_TEMP/experiment-import"
+          uv run --frozen python scripts/compare_runs.py --input tests/fixtures/multiblock_metrics.sample.json --output-dir "$RUNNER_TEMP/quant-compare"

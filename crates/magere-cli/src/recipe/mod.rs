@@ -1,29 +1,10 @@
-//! Recipe pipeline foundation.
-//!
-//! A recipe is a small JSON document under `configs/recipes/` that names what to
-//! register, pack, optionally export to GGUF, or calibrate. It never carries
-//! weights; it points at manifests and records the lineage of whatever the run
-//! produces.
-//!
-//! This module owns the recipe structure, the loader, the validator, the
-//! `register` runner (which emits artifact manifests and combine-for-AI handoff
-//! files), and a thin apply dispatch for `saaq` recipes that calls
-//! [`crate::saaq::run_saaq_command`]. Execution of the remaining types is
-//! deliberately not implemented here:
-//!
-//! - `goz1_pack` / `ternary_pack` -> `magere pack-goz1` (this command only validates them)
-//! - `gguf_export` -> optional conversion placeholder; existing GGUF artifacts
-//!   are registered without conversion
-//!
-//! AWQ and GPTQ are removed comparison paths and are rejected by the schema.
+//! Validate artifact registration and optional GGUF export recipes.
 
 mod apply;
 mod apply_emit;
 pub(crate) mod resolve;
 mod summary;
 mod validate;
-
-pub(crate) use resolve::is_filename_safe_id;
 
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
@@ -34,19 +15,11 @@ use std::path::{Path, PathBuf};
 /// the working directory to find `schemas/recipe.schema.json`.
 const RECIPE_SCHEMA: &str = include_str!("../../../../schemas/recipe.schema.json");
 
-/// GOZ1 pack format version written by `magere-grok-process`.
-const SUPPORTED_GOZ1_VERSION: u32 = 1;
-
 /// Registry used when neither `--registry` nor `outputs.registry_path` is set.
 const DEFAULT_REGISTRY_PATH: &str = "registry.json";
 
-const VALID_GENERATED_FORMATS: &[&str] = &["goz1", "gguf", "ternary", "binary"];
+const VALID_GENERATED_FORMATS: &[&str] = &["gguf", "ternary", "binary"];
 const VALID_SOURCE_FORMATS: &[&str] = &["gguf", "safetensors", "hf_repo", "local_dir"];
-/// Source formats `magere-grok-process` can actually pack. NPY directories are
-/// recorded as `local_dir` and mapped to `InputFormat::NpyDir`; GGUF stays a
-/// registry/routing source format and is not a packer input. See
-/// `docs/ARCHITECTURE.md` ("Primary path").
-const PACKABLE_SOURCE_FORMATS: &[&str] = &["safetensors", "local_dir"];
 /// Source formats that an optional GGUF export recipe may convert from.
 /// Existing GGUF files skip this step and use `type: register`.
 const EXPORTABLE_SOURCE_FORMATS: &[&str] = &["safetensors", "hf_repo", "local_dir"];
@@ -68,7 +41,7 @@ pub enum RecipeCommands {
         #[arg(value_name = "FILE")]
         path: PathBuf,
     },
-    /// Apply a recipe. `register` writes manifests/registry/handoff; `saaq` delegates to `run-saaq`
+    /// Register an existing artifact and emit a quantization evaluation handoff.
     Apply {
         /// Path to recipe JSON file
         #[arg(value_name = "FILE")]
@@ -86,29 +59,16 @@ pub enum RecipeCommands {
 pub enum RecipeType {
     /// Register an existing source artifact (GGUF, safetensors, HF repo, local dir).
     Register,
-    /// Pack a source into a GOZ1 artifact. Runner: `magere pack-goz1`.
-    Goz1Pack,
-    /// Ternary weight pack (normally emitted as GOZ1). Runner: `magere pack-goz1`.
-    TernaryPack,
     /// Optional GGUF conversion from a safetensors/HF/local-dir source. Placeholder.
     GgufExport,
-    /// SAAQ validation run over a source or a registered GOZ1 pack.
-    Saaq,
 }
 
 impl RecipeType {
     fn as_str(&self) -> &'static str {
         match self {
             RecipeType::Register => "register",
-            RecipeType::Goz1Pack => "goz1_pack",
-            RecipeType::TernaryPack => "ternary_pack",
             RecipeType::GgufExport => "gguf_export",
-            RecipeType::Saaq => "saaq",
         }
-    }
-
-    pub(crate) fn is_pack(&self) -> bool {
-        matches!(self, RecipeType::Goz1Pack | RecipeType::TernaryPack)
     }
 }
 
@@ -135,15 +95,6 @@ pub struct Recipe {
     pub calibration: Option<CalibrationConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff: Option<Handoff>,
-    /// SAAQ runner configuration. Validated by the schema; executed by
-    /// [`crate::saaq::run_saaq_command`]. Stored as JSON so this module does
-    /// not re-parse the SAAQ-specific knobs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saaq: Option<Value>,
-    /// Pack runner configuration for `magere pack-goz1`. Validated by the schema;
-    /// execution stays in the pack CLI, not `magere recipe apply`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pack: Option<Value>,
     /// Path the recipe was loaded from. Never serialized; used to resolve
     /// relative manifest references without depending on the caller's cwd.
     #[serde(skip)]
@@ -152,10 +103,6 @@ pub struct Recipe {
     /// `null` values that typed deserialization would otherwise drop.
     #[serde(skip)]
     source_json: Option<Value>,
-    /// Exact UTF-8 text passed to [`Self::from_json`]. SAAQ apply hashes this
-    /// buffer so `run_manifest.json` matches `magere run-saaq` and the file.
-    #[serde(skip)]
-    source_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,9 +114,6 @@ pub struct RecipeInputs {
     /// Asserted `source_artifact.format` of the referenced manifest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_format: Option<String>,
-    /// Manifest carrying a registered GOZ1 pack. Registry ids are reserved.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub goz1_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,8 +127,6 @@ pub struct RecipeOutputs {
     pub output_dir: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub goz1_version: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checksum_algorithm: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -207,7 +149,7 @@ pub struct RecipeLineage {
     pub recipe_id: Option<String>,
 }
 
-/// Calibration config for pack and export recipes that consume calibration data.
+/// Calibration config for export recipes that consume calibration data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CalibrationConfig {
@@ -230,8 +172,8 @@ pub struct Handoff {
     pub myelin_accelerator: Option<HandoffTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corinth_canal: Option<HandoffTarget>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub combine_for_ai: Option<HandoffTarget>,
+    #[serde(alias = "combine_for_ai", skip_serializing_if = "Option::is_none")]
+    pub quantization_eval: Option<HandoffTarget>,
 }
 
 impl Handoff {
@@ -244,8 +186,8 @@ impl Handoff {
         if let Some(target) = &self.corinth_canal {
             targets.push(("corinth_canal", target));
         }
-        if let Some(target) = &self.combine_for_ai {
-            targets.push(("combine_for_ai", target));
+        if let Some(target) = &self.quantization_eval {
+            targets.push(("quantization_eval", target));
         }
         targets
     }
@@ -286,17 +228,11 @@ impl Recipe {
         let value: Value = serde_json::from_str(json)?;
         let mut recipe: Self = serde_json::from_value(value.clone())?;
         recipe.source_json = Some(value);
-        recipe.source_text = Some(json.to_string());
         Ok(recipe)
     }
 
-    /// Remember which file this recipe was loaded from.
-    pub(crate) fn set_source_path(&mut self, path: &Path) {
-        self.source_path = Some(path.to_path_buf());
-    }
-
     /// Load a recipe from a file. Relative references resolve against the recipe
-    /// file's directory (and its ancestors) before falling back to cwd.
+    /// file's directory and its ancestors up to the repository root.
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, Box<dyn std::error::Error>> {
         let path = path.as_ref();
         let content = std::fs::read_to_string(path)?;
@@ -320,7 +256,7 @@ impl Recipe {
             &owned
         };
 
-        crate::saaq::reject_explicit_nulls(instance, "")?;
+        validate::reject_explicit_nulls(instance, "")?;
         resolve::validate_against_schema(instance)?;
         self.validate_semantics()
     }
@@ -328,77 +264,33 @@ impl Recipe {
     /// Execute the recipe.
     ///
     /// `register` writes the source manifest into the artifact registry, copies
-    /// the manifest, and emits a combine-for-AI handoff file. `saaq` delegates
-    /// to [`crate::saaq::run_saaq_command`]. The remaining types return an error
-    /// naming the issue that owns their runner (or stating they are placeholders).
+    /// the manifest, and emits a quantization evaluation handoff file.
     pub fn apply(&self, registry_override: Option<&Path>) -> Result<String, String> {
         self.validate()?;
 
         match self.recipe_type {
             RecipeType::Register => self.apply_register(registry_override),
-            RecipeType::Goz1Pack => Err(format!(
-                "recipe '{}': goz1_pack is executed by `magere pack-goz1`, not `magere recipe apply`",
-                self.recipe_id
-            )),
-            RecipeType::TernaryPack => Err(format!(
-                "recipe '{}': ternary_pack is executed by `magere pack-goz1`, not `magere recipe apply`",
-                self.recipe_id
-            )),
             RecipeType::GgufExport => Err(format!(
                 "recipe '{}': gguf_export is an optional conversion placeholder — \
                  existing GGUF artifacts should be registered without conversion \
                  (type: register). Conversion from safetensors/HF is not implemented here",
                 self.recipe_id
             )),
-            RecipeType::Saaq => self.apply_saaq(registry_override),
         }
     }
 
-    fn apply_saaq(&self, registry_override: Option<&Path>) -> Result<String, String> {
-        if registry_override.is_some() {
-            return Err(format!(
-                "recipe '{}': saaq apply does not write a registry; omit --registry",
-                self.recipe_id
-            ));
-        }
-        let path = self.source_path.as_ref().ok_or_else(|| {
-            format!(
-                "recipe '{}': saaq apply requires a recipe file path",
-                self.recipe_id
-            )
-        })?;
-        let contents = self.loaded_recipe_text(path)?;
-        crate::saaq::run_saaq_from_json(&contents, path, None)
-    }
-
-    /// Prefer the bytes that produced this `Recipe`; never re-serialize JSON.
-    fn loaded_recipe_text(&self, path: &Path) -> Result<String, String> {
-        if let Some(text) = &self.source_text {
-            return Ok(text.clone());
-        }
-        std::fs::read_to_string(path).map_err(|e| format!("Failed to read recipe: {e}"))
-    }
-
-    /// Effective value of `outputs.register`. Register and pack recipes default
-    /// to `true` — registering the artifact is the point of `magere register`
-    /// and `magere pack-goz1` alike — every other type defaults to `false`.
-    /// `inspect`, `apply`, and `pack-goz1` must not disagree.
     pub(crate) fn registers_output(&self, outputs: &RecipeOutputs) -> bool {
         outputs
             .register
-            .unwrap_or(self.recipe_type == RecipeType::Register || self.recipe_type.is_pack())
+            .unwrap_or(self.recipe_type == RecipeType::Register)
     }
 
     fn runner_owner(&self) -> &'static str {
         match self.recipe_type {
             RecipeType::Register => "magere recipe apply (implemented here)",
-            RecipeType::Goz1Pack | RecipeType::TernaryPack => {
-                "magere pack-goz1 (not via magere recipe apply)"
-            }
             RecipeType::GgufExport => {
                 "optional GGUF conversion placeholder — register existing GGUF without conversion"
             }
-            RecipeType::Saaq => "magere run-saaq (also via magere recipe apply)",
         }
     }
 
@@ -407,20 +299,6 @@ impl Recipe {
             .as_ref()
             .and_then(|inputs| inputs.source_manifest.as_deref())
     }
-
-    fn goz1_ref(&self) -> Option<&str> {
-        self.inputs
-            .as_ref()
-            .and_then(|inputs| inputs.goz1_ref.as_deref())
-    }
-}
-
-/// Same contract as `magere recipe validate`, for runners that read recipe files directly.
-pub(crate) fn validate_recipe_bytes(path: &Path, contents: &str) -> Result<(), String> {
-    let mut recipe =
-        Recipe::from_json(contents).map_err(|e| format!("Failed to parse recipe: {e}"))?;
-    recipe.source_path = Some(path.to_path_buf());
-    recipe.validate()
 }
 
 /// Dispatch for `magere recipe <...>`.
@@ -465,7 +343,5 @@ mod tests;
 mod tests_apply_emit;
 #[cfg(test)]
 mod tests_apply_register;
-#[cfg(test)]
-mod tests_apply_saaq;
 #[cfg(test)]
 mod tests_resolve;

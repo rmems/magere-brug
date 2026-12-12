@@ -46,19 +46,14 @@
       "supported": true,
       "status": "testing"
     },
-    "goz1": {
-      "supported": true,
-      "status": "planned"
-    },
     "myelin_accelerator": {
       "supported": true,
       "status": "planned",
-      "kernel_types": ["ternary", "binary", "saaq"]
+      "kernel_types": [
+        "ternary",
+        "binary"
+      ]
     }
-  },
-  "saaq_experiment": {
-    "saaq_version": "saaq_v1_5",
-    "telemetry_source": "csv_code_tracing"
   },
   "benchmark_linkage": {
     "status": "pending"

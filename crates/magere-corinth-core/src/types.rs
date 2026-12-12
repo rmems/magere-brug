@@ -8,60 +8,50 @@ use serde::{Deserialize, Serialize};
 /// Dimensionality of the dense embedding the projector hands to Router.
 pub const EMBEDDING_DIM: usize = 2048;
 
-/// Supported GGUF model families for the router bridge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum ModelFamily {
-    #[default]
-    Olmoe,
-    Qwen3Moe,
-    Gemma4,
-    DeepSeek2,
-    LlamaMoe,
-    Moonlight16BA3B,
-    Granite31A800M,
-    Nemotron,
-    #[serde(alias = "Nemotron3Nano4B")]
-    NemotronLegacy,
-    Lfm2Moe,
-    SlimMoe,
-    Zaya,
-    Glm4,
-    GptOss,
-    Step,
-    MiniMax,
-    Cohere,
-    Grin,
-    Skyworks,
-    Trinity,
-    Grok,
+// Keep each family next to its stable report slug. The two Nemotron variants
+// share a slug but retain distinct wire names for existing configurations.
+macro_rules! model_families {
+    ($($(#[$attr:meta])* $family:ident => $slug:literal),+ $(,)?) => {
+        /// Supported GGUF model families for the router bridge.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+        pub enum ModelFamily {
+            $($(#[$attr])* $family,)+
+        }
+
+        impl ModelFamily {
+            pub fn slug(self) -> &'static str {
+                match self {
+                    $(Self::$family => $slug,)+
+                }
+            }
+        }
+    };
 }
 
-impl ModelFamily {
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Olmoe => "olmoe",
-            Self::Qwen3Moe => "qwen3_moe",
-            Self::Gemma4 => "gemma4",
-            Self::DeepSeek2 => "deepseek2",
-            Self::LlamaMoe => "llama_moe",
-            Self::Moonlight16BA3B => "moonlight_16b_a3b",
-            Self::Granite31A800M => "granite_3_1_a800m",
-            Self::Nemotron => "nemotron",
-            Self::NemotronLegacy => "nemotron",
-            Self::Lfm2Moe => "lfm2_moe",
-            Self::SlimMoe => "slim_moe",
-            Self::Zaya => "zaya",
-            Self::Glm4 => "glm4",
-            Self::GptOss => "gpt_oss",
-            Self::Step => "step",
-            Self::MiniMax => "minimax",
-            Self::Cohere => "cohere",
-            Self::Grin => "grin",
-            Self::Skyworks => "skyworks",
-            Self::Trinity => "trinity",
-            Self::Grok => "grok",
-        }
-    }
+model_families! {
+    #[default]
+    Olmoe => "olmoe",
+    Qwen3Moe => "qwen3_moe",
+    Gemma4 => "gemma4",
+    DeepSeek2 => "deepseek2",
+    LlamaMoe => "llama_moe",
+    Moonlight16BA3B => "moonlight_16b_a3b",
+    Granite31A800M => "granite_3_1_a800m",
+    Nemotron => "nemotron",
+    #[serde(alias = "Nemotron3Nano4B")]
+    NemotronLegacy => "nemotron",
+    Lfm2Moe => "lfm2_moe",
+    SlimMoe => "slim_moe",
+    Zaya => "zaya",
+    Glm4 => "glm4",
+    GptOss => "gpt_oss",
+    Step => "step",
+    MiniMax => "minimax",
+    Cohere => "cohere",
+    Grin => "grin",
+    Skyworks => "skyworks",
+    Trinity => "trinity",
+    Grok => "grok",
 }
 
 /// Minimal local telemetry payload used to seed deterministic spike patterns.
@@ -168,7 +158,7 @@ pub struct ModelOutput {
 
 // ── Cloud model metadata ──────────────────────────────────────────────────
 
-/// Execution target for a model in the SAAQ lineup.
+/// Execution target for a model under evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelTarget {

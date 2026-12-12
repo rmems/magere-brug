@@ -1,0 +1,271 @@
+from __future__ import annotations
+
+import json
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError, model_validator
+
+
+class ArtifactFormat(str, Enum):
+    GGUF = "gguf"
+    SAFETENSORS = "safetensors"
+    HF = "hf"
+    AWQ = "awq"
+    GPTQ = "gptq"
+    PYTORCH = "pytorch"
+    ONNX = "onnx"
+    MYELIN = "myelin"
+    LOCAL_DIR = "local_dir"
+    BINARY = "binary"
+    TERNARY = "ternary"
+
+
+class ArtifactStatus(str, Enum):
+    SUCCESS = "success"
+    FAILED = "failed"
+    PARTIAL = "partial"
+    PLANNED = "planned"
+    SKIPPED = "skipped"
+    RUNNING = "running"
+
+
+class SourceArtifact(BaseModel):
+    format: ArtifactFormat
+    path: str | None = None
+    hf_repo_id: str | None = None
+    hf_revision: str | None = None
+    url: str | None = None
+    checksum_sha256: str | None = Field(None, alias="checksum_sha256")
+    parameter_count: int | None = None
+    moe_layout: dict[str, Any] | None = None
+    notes: str | None = None
+
+
+class GeneratedArtifact(BaseModel):
+    format: ArtifactFormat
+    status: ArtifactStatus
+    path: str | None = None
+    checksum_sha256: str | None = Field(None, alias="checksum_sha256")
+    quantization_method: str | None = None
+    calibration_dataset: str | None = None
+    bits: int | None = None
+    group_size: int | None = None
+    backend_compatibility: list[str] | None = None
+    notes: str | None = None
+
+
+class BackendCompatibility(BaseModel):
+    gguf: bool = False
+    awq: bool = False
+    gptq: bool = False
+    myelin_accelerator: bool = False
+
+
+#: Linkage keys written before the combine-for-AI -> peira rename. They are
+#: never read as peira fields; a linkage that carries only them is rejected so
+#: the run id and config path cannot be silently dropped.
+_PRERENAME_LINKAGE_KEYS = frozenset(
+    {
+        "combine_run_id",
+        "nfl_combine_run_id",
+        "combine_config_path",
+        "nfl_combine_config_path",
+    }
+)
+
+
+class BenchmarkLinkage(BaseModel):
+    """Links a model manifest to a peira run."""
+
+    peira_run_id: str | None = None
+    peira_config_path: str | None = None
+    report_path: str | None = None
+    experiment_id: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_prerename_keys(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        legacy = sorted(key for key in data if key in _PRERENAME_LINKAGE_KEYS)
+        if legacy and not (data.get("peira_run_id") or data.get("peira_config_path")):
+            raise ValueError(
+                f"benchmark_linkage declares run linkage only through "
+                f"pre-rename keys {legacy}; rename them to 'peira_run_id' / "
+                "'peira_config_path' (combine_* keys are not read)"
+            )
+        return data
+
+
+class ModelManifest(BaseModel):
+    manifest_version: str = "1.0.0"
+    model_name: str
+    model_family: str | None = None
+    source_artifact: SourceArtifact
+    generated_artifacts: list[GeneratedArtifact] = []
+    backend_compatibility: BackendCompatibility | None = None
+    benchmark_linkage: BenchmarkLinkage | None = None
+
+
+def _parse_raw(content: str, path: Path | None = None) -> Any:
+    """Parse JSON or YAML. Prefer YAML for .yml/.yaml; otherwise try JSON then YAML."""
+    suffix = path.suffix.lower() if path is not None else ""
+    if suffix in {".yaml", ".yml"}:
+        import yaml
+
+        return yaml.safe_load(content)
+
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        import yaml
+
+        return yaml.safe_load(content)
+
+
+_HANDOFF_SCHEMA = "magere-brug/quantization-eval-handoff/1"
+_LEGACY_HANDOFF_SCHEMA = "magere-brug/combine-for-ai-handoff/1"
+
+
+class _Handoff(BaseModel):
+    model_slug: str
+    manifest_ref: str
+    emitted_manifest: Path
+    source_manifest: Path | None = None
+
+
+class _NativeArtifact(BaseModel):
+    format: str
+    path: str | None = None
+    source_url: str | None = None
+    checksum: dict[str, str | None] | None = None
+    status: ArtifactStatus | None = None
+
+    def eval_fields(self, base: Path) -> dict[str, Any]:
+        path = self.path
+        fields: dict[str, Any] = {
+            "format": self.format,
+            "url": self.source_url,
+            "checksum_sha256": (self.checksum or {}).get("sha256"),
+            "path": str(base / path) if path else None,
+        }
+        if self.format == "hf_repo":
+            fields.update(format=ArtifactFormat.HF, path=None, hf_repo_id=path)
+        return fields
+
+
+class _NativeMetadata(BaseModel):
+    schema_version: int
+    manifest_id: str
+
+
+class _NativeModel(BaseModel):
+    slug: str
+    name: str
+    family: str
+
+
+class _NativeManifest(BaseModel):
+    metadata: _NativeMetadata
+    model: _NativeModel
+    source_artifact: _NativeArtifact
+    generated_artifact: _NativeArtifact | None = None
+    quantization: dict[str, Any] | None = None
+
+    def to_eval_manifest(self, base: Path) -> ModelManifest:
+        if self.metadata.schema_version != 1:
+            raise ValueError(f"unsupported Magere-Brug manifest version: {self.metadata.schema_version}")
+        generated = []
+        if (artifact := self.generated_artifact) is not None:
+            fields = artifact.eval_fields(base)
+            quantization = self.quantization or {}
+            fields.update(
+                status=artifact.status or ArtifactStatus.PLANNED,
+                quantization_method=quantization.get("method"),
+                bits=quantization.get("bits"),
+                calibration_dataset=quantization.get("calibration_dataset"),
+            )
+            generated.append(GeneratedArtifact.model_validate(fields))
+        return ModelManifest(
+            model_name=self.model.name,
+            model_family=self.model.family,
+            source_artifact=SourceArtifact.model_validate(self.source_artifact.eval_fields(base)),
+            generated_artifacts=generated,
+        )
+
+
+def _read_document(path: Path) -> Any:
+    return _parse_raw(path.read_text(encoding="utf-8"), path)
+
+
+def load_manifest(path: Path) -> ModelManifest:
+    """Load a legacy eval manifest, native artifact manifest, or recipe handoff."""
+    path = path.resolve()
+    raw = _read_document(path)
+    if isinstance(raw, dict) and "schema" in raw and "model_name" not in raw:
+        return _load_handoff(raw, path)
+    if isinstance(raw, dict) and "metadata" in raw and "model_name" not in raw:
+        return _NativeManifest.model_validate(raw).to_eval_manifest(path.parent)
+    return ModelManifest.model_validate(raw)
+
+
+def _load_handoff(raw: dict[str, Any], path: Path) -> ModelManifest:
+    if raw["schema"] not in (_HANDOFF_SCHEMA, _LEGACY_HANDOFF_SCHEMA):
+        raise ValueError(f"unsupported Magere-Brug handoff schema: {raw['schema']!r}")
+    handoff = _Handoff.model_validate(raw)
+    emitted_path = _emitted_manifest(path, handoff.emitted_manifest)
+    native = _NativeManifest.model_validate(_read_document(emitted_path))
+    if (native.metadata.manifest_id, native.model.slug) != (handoff.manifest_ref, handoff.model_slug):
+        raise ValueError("handoff identity does not match the emitted manifest")
+    source_path = path.parent / handoff.source_manifest if handoff.source_manifest else emitted_path
+    return native.to_eval_manifest(source_path.parent)
+
+
+def _emitted_manifest(path: Path, declared_path: Path) -> Path:
+    emitted_path = path.parent.parent / "manifests" / path.name
+    declared = (path.parent / declared_path).resolve()
+    if (
+        path.parent.name != "handoff"
+        or emitted_path.resolve() != emitted_path
+        or not emitted_path.is_file()
+        or not declared.is_file()
+        or not emitted_path.samefile(declared)
+    ):
+        raise ValueError("handoff must reference its sibling copy in the manifests directory")
+    return emitted_path
+
+
+def load_manifest_from_string(text: str) -> ModelManifest:
+    """Load and validate a model manifest from a JSON (or YAML) string."""
+    raw = _parse_raw(text)
+    return ModelManifest.model_validate(raw)
+
+
+def dispatch_artifact(manifest: ModelManifest) -> str:
+    """Return a dispatch tag based on generated artifacts, then source format."""
+    for gen in manifest.generated_artifacts:
+        if gen.status in (ArtifactStatus.SUCCESS, ArtifactStatus.PARTIAL, ArtifactStatus.PLANNED):
+            return f"generated_{gen.format.value}"
+    source_format = manifest.source_artifact.format
+    if source_format in (ArtifactFormat.GGUF, ArtifactFormat.LOCAL_DIR):
+        return source_format.value
+    if source_format in (ArtifactFormat.SAFETENSORS, ArtifactFormat.HF):
+        return "safetensors_hf"
+    return "unknown"
+
+
+__all__ = [
+    "ArtifactFormat",
+    "ArtifactStatus",
+    "SourceArtifact",
+    "GeneratedArtifact",
+    "BackendCompatibility",
+    "BenchmarkLinkage",
+    "ModelManifest",
+    "load_manifest",
+    "load_manifest_from_string",
+    "dispatch_artifact",
+    "ValidationError",
+]

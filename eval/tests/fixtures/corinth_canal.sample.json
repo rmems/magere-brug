@@ -1,0 +1,16 @@
+{
+  "artifact_version": "0.1.0",
+  "experiment_id": "snn-telemetry-001",
+  "routing_entropy": 0.8175,
+  "spike_density": 0.42,
+  "event_rate": 150.0,
+  "latent_stability": 0.95,
+  "dv_dt_reductions": 0.12,
+  "raw_path": "experiments/snn-telemetry-001/routing.json",
+  "firing_rate": 7.3875,
+  "membrane_dv_dt": 0.4375,
+  "model_family": "Olmoe",
+  "model_slug": "olmoe_baseline",
+  "ticks_completed": 4,
+  "latent_rows": 4
+}

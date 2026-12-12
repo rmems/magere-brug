@@ -42,7 +42,7 @@ fn test_apply_register_writes_registry() {
 
     assert!(output.contains("sample-register-apply"), "{output}");
     assert!(output.contains("Emitted manifest"), "{output}");
-    assert!(output.contains("combine-for-AI handoff"), "{output}");
+    assert!(output.contains("quantization eval handoff"), "{output}");
     assert!(registry_path.is_file(), "registry file was not written");
 
     let written = std::fs::read_to_string(&registry_path).expect("read registry");
@@ -65,14 +65,14 @@ fn test_apply_register_writes_registry() {
     );
     assert!(
         emitted_handoff.is_file(),
-        "combine-for-AI handoff was not emitted"
+        "quantization eval handoff was not emitted"
     );
 
     let handoff: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&emitted_handoff).unwrap()).unwrap();
     assert_eq!(handoff["model_slug"], "sample_model");
     assert_eq!(handoff["benchmark_linkage"]["status"], "pending");
-    assert_eq!(handoff["schema"], "magere-brug/combine-for-ai-handoff/1");
+    assert_eq!(handoff["schema"], "magere-brug/quantization-eval-handoff/1");
 }
 
 #[test]
@@ -204,21 +204,6 @@ fn test_apply_allows_same_slug_to_update_its_manifest() {
 }
 
 #[test]
-fn test_apply_pack_types_name_owning_issue() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-not-implemented",
-          "type": "goz1_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "generated_format": "goz1" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-    let err = recipe.apply(None).expect_err("must not execute");
-    assert!(err.contains("pack-goz1"), "unexpected error: {err}");
-}
-
-#[test]
 fn test_apply_gguf_export_is_placeholder() {
     let (_dir, recipe) = recipe_in_temp_dir(
         r#"{
@@ -260,15 +245,15 @@ fn test_summary_reports_type_and_runner_owner() {
     let (_dir, recipe) = recipe_in_temp_dir(
         r#"{
           "recipe_id": "summary-check",
-          "type": "ternary_pack",
+          "type": "gguf_export",
           "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "generated_format": "goz1", "goz1_version": 1 },
+          "outputs": { "generated_format": "gguf" },
           "calibration": { "dataset": "wikitext-2", "sample_count": 64, "seed": 0 },
           "handoff": {
             "myelin_accelerator": {
               "enabled": false,
               "status": "placeholder",
-              "kernel_types": ["ternary", "saaq"]
+              "kernel_types": ["ternary"]
             }
           }
         }"#,
@@ -276,25 +261,10 @@ fn test_summary_reports_type_and_runner_owner() {
     );
 
     let summary = recipe.summary();
-    assert!(summary.contains("ternary_pack"), "{summary}");
-    assert!(summary.contains("pack-goz1"), "{summary}");
+    assert!(summary.contains("gguf_export"), "{summary}");
+    assert!(summary.contains("optional GGUF"), "{summary}");
     assert!(summary.contains("wikitext-2"), "{summary}");
     assert!(summary.contains("myelin_accelerator"), "{summary}");
-}
-
-#[test]
-fn test_goz1_ref_must_point_at_a_goz1_manifest() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "bad-goz1-ref",
-          "type": "saaq",
-          "inputs": { "goz1_ref": "manifest.json" },
-          "outputs": { "output_dir": "/runs/saaq" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(err.contains("goz1_ref"), "unexpected error: {err}");
 }
 
 #[test]
@@ -337,25 +307,6 @@ fn test_misspelled_manifest_extension_is_rejected() {
             .expect_err("a mistyped manifest reference must not validate");
         assert!(err.contains("must name a manifest path"), "{err}");
     }
-}
-
-#[test]
-fn test_pack_rejects_unpackable_resolved_manifest_format() {
-    // No `inputs.source_format` declared: the resolved manifest is authoritative.
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-gguf-manifest",
-          "type": "goz1_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "generated_format": "goz1" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "gguf"),
-    );
-
-    let err = recipe
-        .validate()
-        .expect_err("a pack recipe over a gguf manifest must not validate");
-    assert!(err.contains("cannot pack source format 'gguf'"), "{err}");
 }
 
 #[test]

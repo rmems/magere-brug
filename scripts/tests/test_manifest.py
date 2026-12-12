@@ -239,17 +239,17 @@ class TestSourceFormats:
         assert manifest_json["source_artifact"]["format"] == "local_dir"
 
 
-class TestGOZ1ManifestStructure:
-    """Test GOZ1-oriented manifests against artifact-shape + schema contracts."""
+class TestTernaryManifestStructure:
+    """Test Ternary-oriented manifests against artifact-shape + schema contracts."""
 
     @staticmethod
     def _repo_root() -> Path:
         return Path(__file__).resolve().parents[2]
 
     @staticmethod
-    def _minimal_goz1_fixture(**generated_overrides):
+    def _minimal_ternary_fixture(**generated_overrides):
         generated = {
-            "format": "goz1",
+            "format": "ternary",
             "status": "planned",
             "version": 1,
             "source_lineage": {
@@ -267,8 +267,8 @@ class TestGOZ1ManifestStructure:
             "metadata": {
                 "schema_version": 1,
                 "created_at": "2026-05-26T00:00:00Z",
-                "manifest_id": "test-goz1-v1",
-                "description": "GOZ1 fixture for unit tests",
+                "manifest_id": "test-ternary-v1",
+                "description": "Ternary fixture for unit tests",
             },
             "model": {
                 "slug": "test_model",
@@ -288,47 +288,40 @@ class TestGOZ1ManifestStructure:
             },
             "backend_compatibility": {
                 "safetensors": {"supported": True, "status": "proven"},
-                "goz1": {"supported": True, "status": "planned"},
             },
         }
 
-    def test_goz1_example_manifest_loads(self):
-        """Repo GOZ1 example is a complete, loadable manifest."""
-        path = self._repo_root() / "manifests" / "examples" / "goz1-pack-example.json"
+    def test_ternary_example_manifest_loads(self):
+        """Repo Ternary example is a complete, loadable manifest."""
+        path = self._repo_root() / "manifests" / "examples" / "redpajama-incite-7b-chat.json"
         with open(path) as f:
             manifest = json.load(f)
         gen = manifest["generated_artifact"]
         backends = manifest.get("backend_compatibility", {})
         # pytest asserts are intentional; nosec keeps Bandit/Codacy quiet in tests
-        if gen["format"] != "goz1":  # nosec B101
-            raise AssertionError(f"expected goz1 format, got {gen['format']!r}")
-        if gen["version"] != 1:  # nosec B101
-            raise AssertionError(f"expected goz1 version 1, got {gen['version']!r}")
-        if gen["status"] != "success":  # nosec B101
-            raise AssertionError(f"expected success status, got {gen['status']!r}")
-        if not gen.get("path"):  # nosec B101
-            raise AssertionError("generated_artifact.path is required for success")
+        if gen["format"] != "ternary":  # nosec B101
+            raise AssertionError(f"expected ternary format, got {gen['format']!r}")
         if "awq" in backends or "gptq" in backends:  # nosec B101
-            raise AssertionError("AWQ/GPTQ backends must not appear on GOZ1 example")
+            raise AssertionError("AWQ/GPTQ backends must not appear on Ternary example")
 
-    def test_goz1_fixture_shape_and_enums(self):
-        """GOZ1 fixture uses allowed formats/methods and rejects removed backends."""
-        fixture = self._minimal_goz1_fixture()
+    def test_ternary_fixture_shape_and_enums(self):
+        """Ternary fixture uses allowed formats/methods and rejects removed backends."""
+        fixture = self._minimal_ternary_fixture()
         gen = fixture["generated_artifact"]
         quant = fixture["quantization"]
-        if gen["format"] != "goz1" or gen["version"] != 1:  # nosec B101
-            raise AssertionError("fixture must declare goz1 version 1")
+        if gen["format"] != "ternary" or gen["version"] != 1:  # nosec B101
+            raise AssertionError("fixture must declare ternary version 1")
         if quant["method"] != "ternary":  # nosec B101
             raise AssertionError(f"expected ternary method, got {quant['method']!r}")
         if gen["format"] in ("awq", "gptq") or quant["method"] in ("awq", "gptq"):  # nosec B101
-            raise AssertionError("AWQ/GPTQ must not appear on GOZ1 fixture")
+            raise AssertionError("AWQ/GPTQ must not appear on Ternary fixture")
 
     def test_removed_backends_not_in_allowed_keys(self):
         """AWQ/GPTQ are not part of the supported backend key set."""
-        allowed = {"safetensors", "gguf", "goz1", "myelin_accelerator"}
+        allowed = {"safetensors", "gguf", "myelin_accelerator"}
         if "awq" in allowed or "gptq" in allowed:  # nosec B101
             raise AssertionError("allowed backend set must not include awq/gptq")
-        fixture = self._minimal_goz1_fixture()
+        fixture = self._minimal_ternary_fixture()
         for key in fixture["backend_compatibility"]:
             if key not in allowed:  # nosec B101
                 raise AssertionError(f"unexpected backend key: {key}")
@@ -338,7 +331,7 @@ class TestGOZ1ManifestStructure:
         sys.path.insert(0, str(self._repo_root() / "scripts"))
         from check_artifact_shape import check_artifact
 
-        bad = {"format": "goz1", "status": "success"}
+        bad = {"format": "ternary", "status": "success"}
         errors = check_artifact(bad, "generated_artifact", "fixture.json")
         if not any("path" in e for e in errors):  # nosec B101
             raise AssertionError(f"expected path error, got {errors!r}")

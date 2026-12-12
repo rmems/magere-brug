@@ -1,0 +1,52 @@
+{
+  "model_family": "grok-1",
+  "produced_by": "fixture route-preservation",
+  "certification": {
+    "certified": false,
+    "basis": "fixture"
+  },
+  "pilot": {
+    "block": 0,
+    "mode": "attention_only",
+    "tokens": 256,
+    "seed": 20260805,
+    "pack_basename": "block_000-attention_only.bin",
+    "pack_metadata": {
+      "threshold": "0.05",
+      "artifact_version": 1
+    },
+    "scale_source": "least_squares"
+  },
+  "summary": [
+    {
+      "name": "router_top1_agreement",
+      "scope": "router_behavior",
+      "status": "fail",
+      "observed": 0.6396484375
+    },
+    {
+      "name": "router_top2_set_agreement",
+      "scope": "router_behavior",
+      "status": "fail",
+      "observed": 0.421142578125
+    },
+    {
+      "name": "block_output_cosine",
+      "scope": "block_behavior",
+      "status": "fail",
+      "observed": 0.8492034016757434
+    },
+    {
+      "name": "residual_stream_drift",
+      "scope": "block_behavior",
+      "status": "measured",
+      "observed": 0.5341102824225851
+    },
+    {
+      "name": "expert_load_js_divergence",
+      "scope": "router_behavior",
+      "status": "measured",
+      "observed": 0.11021330045422195
+    }
+  ]
+}

@@ -167,7 +167,7 @@ pub(super) fn reject_registration_path_collisions(
     for (label, path) in [
         ("source manifest", source_manifest),
         ("emitted manifest", emitted_manifest),
-        ("combine-for-AI handoff", emitted_handoff),
+        ("quantization eval handoff", emitted_handoff),
     ] {
         let resolved = canonicalize_registration_path(path, label)?;
         canonical.push((label.to_string(), path.to_path_buf(), resolved));

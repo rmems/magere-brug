@@ -1,0 +1,80 @@
+# Quantization evaluation
+
+Run these examples from `eval/` with Python 3.14 and uv. They use bundled
+fixtures. Use Linux or WSL for matrix runs because the resume journal uses
+POSIX file locks.
+
+## Compare a quantized model with its control
+
+```bash
+input=tests/fixtures/multiblock_metrics.sample.json
+uv run --frozen python scripts/import_experiment.py --input "$input"
+uv run --frozen python scripts/compare_runs.py --input "$input"
+uv run --frozen --extra plots python scripts/plot_reports.py --input "$input"
+```
+
+The importer accepts block measurements in `chain.per_block` or a routing
+report with `pilot` and `summary`. It writes JSON and CSV under `reports/`.
+Use [the multiblock fixture](tests/fixtures/multiblock_metrics.sample.json)
+and [the routing fixture](tests/fixtures/route_preservation.sample.json) as
+input examples. Supply `model_family` when known. Missing model information
+and unreported metrics remain unset.
+
+The comparison command reads raw JSON or a normalized import. It pairs
+`fp16_control` with `expert_only` by block and reports treatment minus
+control. Set `--baseline-arm` and `--treatment-arm` for other names. The
+control carries no quantized artifact metadata. Use `--no-plots` with the
+plotting command to generate summaries without Matplotlib.
+
+## Check an artifact
+
+```bash
+bash scripts/run_smoke_benchmark.sh configs/manifests/safetensors_hf.sample.json
+```
+
+The first argument can be a native model manifest, a JSON or YAML evaluation
+manifest, or a [registration handoff](../docs/ARCHITECTURE.md#registration-and-handoffs).
+The sample supplies a Hugging Face repository ID. No weights are downloaded.
+A generated artifact marked successful or partial needs a local file. If
+none of those files exists, the check fails even when the original source is
+available. Planned outputs allow a source check. Binary outputs receive a metadata
+check only because they have no mock profile.
+
+Smoke verifies metadata and availability. The mock adapter computes any
+reported perplexity. The evidence record marks hardware and inference
+measurements unavailable or unsupported.
+
+## Run a matrix
+
+For comparisons, include the baseline profile (by default `fp16`) for
+each model and dataset. You can also run a single profile. Without a
+matching baseline, comparison metrics stay unset. Likelihood-only datasets
+contribute perplexity and are excluded from mean accuracy.
+
+```bash
+uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json --output-dir reports/journal
+uv run --frozen python scripts/run_matrix.py --config configs/matrix/corinth_canal.sample.toml --output-dir reports/classic
+```
+
+Use separate `--output-dir` paths for independent campaigns. For journal
+runs set the seed and selected datasets. For classic runs, use `--fresh`
+when dataset contents change or saved progress predates fingerprinting.
+The larger JSON and TOML examples describe the same 21 mock cells across
+six model families.
+
+## Compatibility and tests
+
+The evaluation tools originated in [Peira](https://github.com/rmems/peira/commit/767f68b)
+under Apache-2.0 and run independently. The importer writes
+`magere_eval.multiblock_metrics.v1` and `magere_eval.route_preservation.v1`.
+Reimport raw measurements to regenerate normalized reports with these schema
+identifiers. Existing matrix journals retain their schema identifiers.
+
+```bash
+uv run --frozen --extra plots ruff check .
+uv run --frozen --extra plots pytest -q
+```
+
+To exercise the Rust producer and Python reader together, first build
+`cargo build --locked --bin magere` at the repository root. Set
+`MAGERE_EVAL_TEST_RUST=1` for pytest as CI does.

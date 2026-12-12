@@ -3,7 +3,7 @@ name = "magere-grok-process"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0 OR MIT"
-description = "Grok-1 quantization engine reimplemented from grok-ozempic logic"
+description = "Tensor precision and quantization helpers for Grok-1 evaluation"
 
 [dependencies]
 serde = { workspace = true }

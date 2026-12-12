@@ -14,8 +14,6 @@ pub struct Manifest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backend_compatibility: Option<HashMap<String, BackendStatus>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub saaq_experiment: Option<SAAQExperiment>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub benchmark_linkage: Option<BenchmarkLinkage>,
 }
 
@@ -74,7 +72,6 @@ pub struct Artifact {
 }
 
 /// Generated artifact with optional path for planned artifacts.
-/// Prefer format `goz1` for hybrid ternary packs from magere-grok-process.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneratedArtifact {
     pub format: String,
@@ -82,7 +79,7 @@ pub struct GeneratedArtifact {
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// GOZ1 (or other pack) format version; aligns with GOZ1_VERSION when format is goz1.
+    /// Format version declared by the artifact producer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,7 +117,7 @@ pub struct SourceLineage {
     pub dissect_manifest_checksum: Option<Checksum>,
 }
 
-/// Tensor counts for a GOZ1 (or similar) pack.
+/// Tensor counts for a generated artifact.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TensorSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,26 +170,6 @@ pub struct BackendStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SAAQExperiment {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub saaq_version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub telemetry_source: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub routing_entropy_metrics: Option<EntropyScore>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EntropyScore {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expert_utilization: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub entropy_score: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub load_balance_score: Option<f32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchmarkLinkage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pipeline_id: Option<String>,
@@ -219,8 +196,8 @@ impl Manifest {
     /// Validate required fields and supported format enums.
     pub fn validate(&self) -> Result<(), String> {
         const VALID_SOURCE_FORMATS: &[&str] = &["safetensors", "gguf", "hf_repo", "local_dir"];
-        const VALID_GENERATED_FORMATS: &[&str] = &["goz1", "gguf", "ternary", "binary"];
-        const VALID_QUANT_METHODS: &[&str] = &["gguf", "ternary", "binary", "saaq", "none"];
+        const VALID_GENERATED_FORMATS: &[&str] = &["gguf", "ternary", "binary"];
+        const VALID_QUANT_METHODS: &[&str] = &["gguf", "ternary", "binary", "none"];
         const VALID_ARCHITECTURES: &[&str] = &["dense", "moe"];
 
         if self.metadata.schema_version < 1 {
@@ -273,8 +250,6 @@ impl Manifest {
         if let Some(generated) = &self.generated_artifact {
             const VALID_GENERATED_STATUSES: &[&str] =
                 &["planned", "running", "success", "failed", "skipped"];
-            // GOZ1 layout currently written by magere-grok-process.
-            const SUPPORTED_GOZ1_VERSION: u32 = 1;
 
             if generated.format.is_empty() {
                 return Err(
@@ -284,14 +259,13 @@ impl Manifest {
             }
             if generated.format == "awq" || generated.format == "gptq" {
                 return Err(format!(
-                    "generated_artifact.format '{}' is not supported; use goz1 (or gguf/ternary/binary)",
+                    "generated_artifact.format '{}' is not supported; use gguf, ternary or binary",
                     generated.format
                 ));
             }
             if !VALID_GENERATED_FORMATS.contains(&generated.format.as_str()) {
                 return Err(
-                    "generated_artifact.format must be one of: goz1, gguf, ternary, binary"
-                        .to_string(),
+                    "generated_artifact.format must be one of: gguf, ternary, binary".to_string(),
                 );
             }
             if let Some(status) = &generated.status {
@@ -322,41 +296,25 @@ impl Manifest {
                     ));
                 }
             }
-            if generated.format == "goz1" {
-                match generated.version {
-                    Some(version) if version != SUPPORTED_GOZ1_VERSION => {
-                        return Err(format!(
-                            "generated_artifact.version must be {} for goz1 (got {})",
-                            SUPPORTED_GOZ1_VERSION, version
-                        ));
-                    }
-                    None if generated.status.as_deref() == Some("success") => {
-                        return Err(format!(
-                            "generated_artifact.version is required for successful goz1 artifacts (must be {})",
-                            SUPPORTED_GOZ1_VERSION
-                        ));
-                    }
-                    _ => {}
-                }
-                if let Some(summary) = &generated.tensor_summary
-                    && let (Some(total), Some(f16), Some(ternary)) = (
-                        summary.tensor_count,
-                        summary.f16_count,
-                        summary.ternary_count,
-                    )
-                {
-                    let sum = f16.checked_add(ternary).ok_or_else(|| {
+            if generated.format == "ternary"
+                && let Some(summary) = &generated.tensor_summary
+                && let (Some(total), Some(f16), Some(ternary)) = (
+                    summary.tensor_count,
+                    summary.f16_count,
+                    summary.ternary_count,
+                )
+            {
+                let sum = f16.checked_add(ternary).ok_or_else(|| {
                         format!(
                             "generated_artifact.tensor_summary: f16_count ({}) + ternary_count ({}) overflow",
                             f16, ternary
                         )
                     })?;
-                    if sum != total {
-                        return Err(format!(
-                            "generated_artifact.tensor_summary: f16_count ({}) + ternary_count ({}) must equal tensor_count ({})",
-                            f16, ternary, total
-                        ));
-                    }
+                if sum != total {
+                    return Err(format!(
+                        "generated_artifact.tensor_summary: f16_count ({}) + ternary_count ({}) must equal tensor_count ({})",
+                        f16, ternary, total
+                    ));
                 }
             }
         }
@@ -365,32 +323,27 @@ impl Manifest {
             && let Some(method) = &quant.method
         {
             if method == "awq" || method == "gptq" {
-                return Err(format!(
-                    "quantization.method '{}' is not supported; primary path is ternary/goz1/saaq",
-                    method
-                ));
+                return Err(format!("quantization.method '{}' is not supported", method));
             }
             if !VALID_QUANT_METHODS.contains(&method.as_str()) {
                 return Err(
-                    "quantization.method must be one of: gguf, ternary, binary, saaq, none"
-                        .to_string(),
+                    "quantization.method must be one of: gguf, ternary, binary, none".to_string(),
                 );
             }
         }
 
         if let Some(backends) = &self.backend_compatibility {
-            const VALID_BACKEND_KEYS: &[&str] =
-                &["safetensors", "gguf", "goz1", "myelin_accelerator"];
+            const VALID_BACKEND_KEYS: &[&str] = &["safetensors", "gguf", "myelin_accelerator"];
             for key in backends.keys() {
                 if key == "awq" || key == "gptq" {
                     return Err(format!(
-                        "backend_compatibility.{} is not supported; use safetensors, gguf, goz1, or myelin_accelerator",
+                        "backend_compatibility.{} is not supported; use safetensors, gguf, or myelin_accelerator",
                         key
                     ));
                 }
                 if !VALID_BACKEND_KEYS.contains(&key.as_str()) {
                     return Err(format!(
-                        "backend_compatibility key '{}' is not supported; allowed: safetensors, gguf, goz1, myelin_accelerator",
+                        "backend_compatibility key '{}' is not supported; allowed: safetensors, gguf, myelin_accelerator",
                         key
                     ));
                 }
@@ -606,12 +559,12 @@ mod tests {
     }
 
     #[test]
-    fn test_goz1_generated_artifact_accepted() {
+    fn test_ternary_generated_artifact_accepted() {
         let json = r#"{
             "metadata": {
                 "schema_version": 1,
                 "created_at": "2026-05-26T00:00:00Z",
-                "manifest_id": "test-goz1-v1"
+                "manifest_id": "test-ternary-v1"
             },
             "model": {
                 "slug": "test_model",
@@ -625,14 +578,14 @@ mod tests {
                 "path": "/models/test.safetensors"
             },
             "generated_artifact": {
-                "format": "goz1",
+                "format": "ternary",
                 "status": "success",
-                "path": "/packs/test.goz1",
+                "path": "/packs/test.ternary",
                 "version": 1,
                 "checksum": {"sha256": "abc123"},
                 "size_bytes": 1024,
                 "source_lineage": {
-                    "manifest_id": "test-goz1-v1",
+                    "manifest_id": "test-ternary-v1",
                     "path": "/models/test.safetensors"
                 },
                 "tensor_summary": {
@@ -650,18 +603,18 @@ mod tests {
         let m = Manifest::from_json(json).unwrap();
         assert!(m.validate().is_ok());
         let g = m.generated_artifact.unwrap();
-        assert_eq!(g.format, "goz1");
+        assert_eq!(g.format, "ternary");
         assert_eq!(g.version, Some(1));
         assert_eq!(g.tensor_summary.unwrap().tensor_count, Some(10));
     }
 
     #[test]
-    fn test_planned_goz1_without_path_accepted() {
+    fn test_planned_ternary_without_path_accepted() {
         let json = r#"{
             "metadata": {
                 "schema_version": 1,
                 "created_at": "2026-05-26T00:00:00Z",
-                "manifest_id": "test-goz1-planned"
+                "manifest_id": "test-ternary-planned"
             },
             "model": {
                 "slug": "test_model",
@@ -675,7 +628,7 @@ mod tests {
                 "path": "/models/test.gguf"
             },
             "generated_artifact": {
-                "format": "goz1",
+                "format": "ternary",
                 "status": "planned",
                 "version": 1
             },
@@ -744,17 +697,6 @@ mod tests {
     }
 
     #[test]
-    fn test_example_goz1_manifest_validates() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../manifests/examples/goz1-pack-example.json"
-        );
-        let m = Manifest::from_file(path).expect("load goz1 example");
-        assert!(m.validate().is_ok());
-        assert_eq!(m.generated_artifact.as_ref().unwrap().format, "goz1");
-    }
-
-    #[test]
     fn test_success_without_path_rejected() {
         let json = r#"{
             "metadata": {
@@ -774,7 +716,7 @@ mod tests {
                 "path": "/models/test.safetensors"
             },
             "generated_artifact": {
-                "format": "goz1",
+                "format": "ternary",
                 "status": "success",
                 "version": 1
             }
@@ -785,67 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn test_goz1_version_must_be_supported() {
-        let json = r#"{
-            "metadata": {
-                "schema_version": 1,
-                "created_at": "2026-05-26T00:00:00Z",
-                "manifest_id": "test-goz1-v2"
-            },
-            "model": {
-                "slug": "test_model",
-                "name": "Test Model",
-                "family": "test",
-                "parameter_count": {"active": 1000000},
-                "architecture": "dense"
-            },
-            "source_artifact": {
-                "format": "safetensors",
-                "path": "/models/test.safetensors"
-            },
-            "generated_artifact": {
-                "format": "goz1",
-                "status": "planned",
-                "version": 2
-            }
-        }"#;
-        let m = Manifest::from_json(json).unwrap();
-        let err = m.validate().unwrap_err();
-        assert!(err.contains("version"));
-    }
-
-    #[test]
-    fn test_success_goz1_without_version_rejected() {
-        let json = r#"{
-            "metadata": {
-                "schema_version": 1,
-                "created_at": "2026-05-26T00:00:00Z",
-                "manifest_id": "test-goz1-no-version"
-            },
-            "model": {
-                "slug": "test_model",
-                "name": "Test Model",
-                "family": "test",
-                "parameter_count": {"active": 1000000},
-                "architecture": "dense"
-            },
-            "source_artifact": {
-                "format": "safetensors",
-                "path": "/models/test.safetensors"
-            },
-            "generated_artifact": {
-                "format": "goz1",
-                "status": "success",
-                "path": "/packs/test.goz1"
-            }
-        }"#;
-        let m = Manifest::from_json(json).unwrap();
-        let err = m.validate().unwrap_err();
-        assert!(err.contains("version"));
-    }
-
-    #[test]
-    fn test_non_goz1_generated_version_not_constrained() {
+    fn test_generated_version_not_constrained() {
         let json = r#"{
             "metadata": {
                 "schema_version": 1,
@@ -894,7 +776,7 @@ mod tests {
                 "path": "/models/test.safetensors"
             },
             "generated_artifact": {
-                "format": "goz1",
+                "format": "ternary",
                 "status": "planned",
                 "version": 1,
                 "tensor_summary": {

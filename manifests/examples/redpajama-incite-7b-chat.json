@@ -3,7 +3,7 @@
     "schema_version": 1,
     "created_at": "2026-05-26T00:00:00Z",
     "manifest_id": "redpajama-incite-7b-chat-v1",
-    "description": "RedPajama-INCITE-7B-Chat safetensors baseline for ternary→GOZ1 packing and SAAQ handoff"
+    "description": "RedPajama-INCITE-7B-Chat safetensors baseline for ternary quantization evaluation"
   },
   "model": {
     "slug": "redpajama_incite_7b_chat",
@@ -31,9 +31,8 @@
     }
   },
   "generated_artifact": {
-    "format": "goz1",
-    "status": "planned",
-    "version": 1
+    "format": "ternary",
+    "status": "planned"
   },
   "quantization": {
     "method": "ternary",
@@ -50,19 +49,14 @@
       "supported": true,
       "status": "planned"
     },
-    "goz1": {
-      "supported": true,
-      "status": "planned"
-    },
     "myelin_accelerator": {
       "supported": true,
       "status": "planned",
-      "kernel_types": ["ternary", "binary", "saaq"]
+      "kernel_types": [
+        "ternary",
+        "binary"
+      ]
     }
-  },
-  "saaq_experiment": {
-    "saaq_version": "saaq_v1_5",
-    "telemetry_source": "csv_telemetry"
   },
   "benchmark_linkage": {
     "status": "pending"

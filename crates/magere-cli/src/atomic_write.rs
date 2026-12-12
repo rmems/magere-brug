@@ -1,4 +1,4 @@
-//! Unique-temporary-file writes shared by the registry and the pack runner.
+//! Unique-temporary-file writes for the artifact registry.
 
 use std::io::Write;
 use std::path::Path;
@@ -74,7 +74,7 @@ fn existing_mode(_dest: &Path) -> Option<u32> {
 /// `NamedTempFile` creates its file mode 0600 on Unix and `persist` keeps that
 /// mode across the rename. Restore shareable permissions: the previous mode
 /// when the file existed, else 0644 — the mode a umask-respecting write would
-/// have produced — so packs, manifests, and registries stay readable by other
+/// have produced — so registry files stay readable by other
 /// users (e.g. containers running under a different uid).
 #[cfg(unix)]
 fn apply_output_permissions(dest: &Path, prior_mode: Option<u32>) {

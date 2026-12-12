@@ -22,8 +22,8 @@ fn test_checked_in_recipes_are_valid() {
     }
 
     assert!(
-        checked >= 7,
-        "expected register, pack, export, and saaq recipe examples to be present, found {checked}"
+        checked >= 5,
+        "expected register and export recipe examples to be present, found {checked}"
     );
 }
 
@@ -53,68 +53,6 @@ fn test_register_requires_source_manifest() {
         Recipe::from_json(r#"{ "recipe_id": "no-inputs", "type": "register" }"#).expect("parses");
     let err = recipe.validate().expect_err("must be rejected");
     assert!(err.contains("inputs"), "unexpected error: {err}");
-}
-
-#[test]
-fn test_pack_requires_source_manifest_and_generated_format() {
-    let recipe = Recipe::from_json(
-        r#"{
-          "recipe_id": "pack-no-inputs",
-          "type": "goz1_pack",
-          "outputs": { "generated_format": "goz1" }
-        }"#,
-    )
-    .expect("parses");
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(err.contains("inputs"), "unexpected error: {err}");
-
-    let recipe = Recipe::from_json(
-        r#"{
-          "recipe_id": "pack-no-source-manifest",
-          "type": "goz1_pack",
-          "inputs": { "source_format": "safetensors" },
-          "outputs": { "generated_format": "goz1" }
-        }"#,
-    )
-    .expect("parses");
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(err.contains("source_manifest"), "unexpected error: {err}");
-
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-no-outputs",
-          "type": "ternary_pack",
-          "inputs": { "source_manifest": "manifest.json" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(err.contains("outputs"), "unexpected error: {err}");
-}
-
-#[test]
-fn test_saaq_requires_source_manifest_or_goz1_ref() {
-    let recipe = Recipe::from_json(
-        r#"{
-          "recipe_id": "saaq-no-inputs",
-          "type": "saaq",
-          "outputs": { "output_dir": "/runs/saaq" }
-        }"#,
-    )
-    .expect("parses");
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(err.contains("inputs"), "unexpected error: {err}");
-
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "saaq-ok",
-          "type": "saaq",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "output_dir": "/runs/saaq" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-    assert!(recipe.validate().is_ok(), "{:?}", recipe.validate());
 }
 
 #[test]
@@ -208,54 +146,6 @@ fn test_manifest_id_mismatch_is_rejected() {
 }
 
 #[test]
-fn test_goz1_version_must_match_writer() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "bad-goz1-version",
-          "type": "goz1_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "generated_format": "goz1", "goz1_version": 2 }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(err.contains("goz1_version"), "unexpected error: {err}");
-}
-
-#[test]
-fn test_goz1_pack_generated_format_is_constrained() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "wrong-generated-format",
-          "type": "goz1_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "generated_format": "gguf" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(err.contains("generated_format"), "unexpected error: {err}");
-}
-
-#[test]
-fn test_pack_register_requires_manifest_id_and_artifact_path() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-register-incomplete",
-          "type": "ternary_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "generated_format": "goz1", "register": true }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-    let err = recipe.validate().expect_err("must be rejected");
-    assert!(
-        err.contains("manifest_id") || err.contains("artifact_path"),
-        "unexpected error: {err}"
-    );
-}
-
-#[test]
 fn test_unknown_field_is_rejected() {
     let err =
         Recipe::from_json(r#"{ "recipe_id": "extra", "type": "register", "not_a_field": 1 }"#)
@@ -268,10 +158,10 @@ fn test_lineage_recipe_id_must_match() {
     let (_dir, recipe) = recipe_in_temp_dir(
         r#"{
           "recipe_id": "lineage-owner",
-          "type": "goz1_pack",
+          "type": "gguf_export",
           "inputs": { "source_manifest": "manifest.json" },
           "outputs": {
-            "generated_format": "goz1",
+            "generated_format": "gguf",
             "lineage": { "recipe_id": "someone-else" }
           }
         }"#,
@@ -279,115 +169,6 @@ fn test_lineage_recipe_id_must_match() {
     );
     let err = recipe.validate().expect_err("must be rejected");
     assert!(err.contains("lineage"), "unexpected error: {err}");
-}
-
-#[test]
-fn test_pack_recipe_rejects_unpackable_source_format() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-gguf-source",
-          "type": "ternary_pack",
-          "inputs": { "source_manifest": "manifest.json", "source_format": "gguf" },
-          "outputs": { "generated_format": "goz1" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "gguf"),
-    );
-
-    // Encoded twice on purpose: the schema is the source of truth and fires
-    // first, and the semantic layer must stand alone for callers that skip it.
-    let err = recipe
-        .validate()
-        .expect_err("the packer cannot consume gguf, so a pack recipe must not declare it");
-    assert!(err.contains("/inputs/source_format"), "{err}");
-
-    let err = recipe
-        .validate_semantics()
-        .expect_err("the semantic layer must reject it too");
-    assert!(err.contains("cannot pack source format 'gguf'"), "{err}");
-}
-
-#[test]
-fn test_pack_recipe_explicit_input_format_allows_unpackable_manifest_format() {
-    // `pack.input_format` declares how the packer reads the input bytes;
-    // `pack-goz1` honors it even when the manifest's own format is not directly
-    // packable, so validation must accept what the runner runs.
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-gguf-source-override",
-          "type": "ternary_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": { "generated_format": "goz1" },
-          "pack": { "input_format": "safetensors" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "gguf"),
-    );
-    recipe
-        .validate_semantics()
-        .expect("explicit pack.input_format permits a non-packable manifest format");
-}
-
-#[test]
-fn test_pack_recipe_declared_source_format_with_input_format_override() {
-    // With `pack.input_format` set, `inputs.source_format` is only an
-    // assertion about the manifest's format — the packer never reads the
-    // bytes as that format — so the semantic layer must accept what
-    // `pack-goz1` runs. (The schema still restricts the enum for pack
-    // recipes; this pins the standalone semantic contract.)
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-gguf-declared-override",
-          "type": "ternary_pack",
-          "inputs": { "source_manifest": "manifest.json", "source_format": "gguf" },
-          "outputs": { "generated_format": "goz1" },
-          "pack": { "input_format": "safetensors" }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "gguf"),
-    );
-    recipe
-        .validate_semantics()
-        .expect("declared source_format is a manifest assertion once pack.input_format is set");
-}
-
-#[test]
-fn test_pack_recipe_rejects_parent_traversal_in_declared_outputs() {
-    // `pack-goz1` refuses '..' in output paths; validation must reject the
-    // same recipes instead of passing them until run time.
-    for outputs in [
-        r#""output_dir": "../packs""#,
-        r#""artifact_path": "../escape.goz1""#,
-    ] {
-        let (_dir, recipe) = recipe_in_temp_dir(
-            &format!(
-                r#"{{
-                  "recipe_id": "pack-traversal-output",
-                  "type": "ternary_pack",
-                  "inputs": {{ "source_manifest": "manifest.json" }},
-                  "outputs": {{ "generated_format": "goz1", {outputs} }}
-                }}"#
-            ),
-            &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-        );
-        let err = recipe
-            .validate()
-            .expect_err("'..' in a declared pack output path must fail validation");
-        assert!(err.contains("'..'"), "{err}");
-    }
-}
-
-#[test]
-fn test_pack_recipe_defaults_to_registering() {
-    let recipe = Recipe::from_json(
-        r#"{
-          "recipe_id": "pack-default-register",
-          "type": "goz1_pack",
-          "outputs": { "generated_format": "goz1" }
-        }"#,
-    )
-    .expect("parses");
-    assert!(
-        recipe.registers_output(recipe.outputs.as_ref().unwrap()),
-        "pack-goz1 registers by default, so inspect must report the same"
-    );
 }
 
 #[test]
@@ -404,54 +185,6 @@ fn test_register_recipe_accepts_gguf_source_format() {
     recipe
         .validate()
         .expect("gguf stays a valid registry source format for register recipes");
-}
-
-#[test]
-fn test_pack_lineage_parent_manifest_id_must_match_source() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-bad-lineage-id",
-          "type": "ternary_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": {
-            "generated_format": "goz1",
-            "lineage": { "parent_manifest_id": "typo-v9" }
-          }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-
-    let err = recipe
-        .validate()
-        .expect_err("mismatched pack lineage must not validate");
-    assert!(
-        err.contains("outputs.lineage.parent_manifest_id 'typo-v9'"),
-        "{err}"
-    );
-}
-
-#[test]
-fn test_pack_lineage_parent_path_must_match_source() {
-    let (_dir, recipe) = recipe_in_temp_dir(
-        r#"{
-          "recipe_id": "pack-bad-lineage-path",
-          "type": "ternary_pack",
-          "inputs": { "source_manifest": "manifest.json" },
-          "outputs": {
-            "generated_format": "goz1",
-            "lineage": { "parent_path": "/models/wrong/path" }
-          }
-        }"#,
-        &sample_manifest_json("sample-v1", "sample_model", "safetensors"),
-    );
-
-    let err = recipe
-        .validate()
-        .expect_err("mismatched pack lineage path must not validate");
-    assert!(
-        err.contains("outputs.lineage.parent_path '/models/wrong/path'"),
-        "{err}"
-    );
 }
 
 #[test]

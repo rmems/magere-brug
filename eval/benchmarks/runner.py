@@ -79,6 +79,7 @@ def load_config(path: Path) -> dict[str, Any]:
 UNKNOWN_GIT_INFO = "unknown"
 
 _GIT_TIMEOUT_SECONDS = 5
+_EVALUATOR_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _git_commit() -> str:
@@ -86,7 +87,7 @@ def _git_commit() -> str:
     try:
         completed = subprocess.run(  # nosec B603 B607
             ["git", "rev-parse", "HEAD"],
-            cwd=None,
+            cwd=_EVALUATOR_ROOT,
             timeout=_GIT_TIMEOUT_SECONDS,
             capture_output=True,
             text=True,
@@ -106,7 +107,7 @@ def _git_branch() -> str:
     try:
         completed = subprocess.run(  # nosec B603 B607
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-            cwd=None,
+            cwd=_EVALUATOR_ROOT,
             timeout=_GIT_TIMEOUT_SECONDS,
             capture_output=True,
             text=True,
@@ -122,7 +123,9 @@ def _git_branch() -> str:
 
 
 def get_git_info() -> tuple[str, str]:
-    """Return (commit, branch), falling back to "unknown" for either."""
+    """Identify the evaluator checkout, independent of the caller’s directory."""
+    if not (_EVALUATOR_ROOT / ".git").exists():
+        return UNKNOWN_GIT_INFO, UNKNOWN_GIT_INFO
     return _git_commit(), _git_branch()
 
 

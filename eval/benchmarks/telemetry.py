@@ -309,6 +309,7 @@ class CorinthCanalArtifact:
 
     def to_snn_overlay(self) -> SnnMetricOverlay:
         return SnnMetricOverlay(
+            routing_entropy=self.routing_entropy,
             firing_rate=self.firing_rate,
             membrane_dv_dt=self.membrane_dv_dt,
             spike_density=self.spike_density,

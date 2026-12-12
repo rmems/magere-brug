@@ -467,9 +467,9 @@ def _route_row(
     source_path: str,
 ) -> ImportedExperimentRow:
     observed = _summary_map(summary)
-    artifact_version = _pilot_pack_version(pilot)
     mode = str(pilot.get("mode") or "unknown")
-    pack_basename = pilot.get("pack_basename")
+    pack = {} if is_fp_control(mode, pilot.get("label")) else pilot
+    pack_basename = pack.get("pack_basename")
     return ImportedExperimentRow(
         schema=SCHEMA_ROUTE_PRESERVATION_V1,
         experiment_kind=ExperimentKind.ROUTE_PRESERVATION.value,
@@ -482,8 +482,8 @@ def _route_row(
         block_output_cosine=observed.get("block_output_cosine"),
         resid_in_drift=observed.get("residual_stream_drift"),
         expert_load_js=observed.get("expert_load_js_divergence"),
-        scale_source=pilot.get("scale_source"),
-        artifact_version=artifact_version,
+        scale_source=pack.get("scale_source"),
+        artifact_version=_pilot_pack_version(pack),
         sparsity=None,
         tokens=_as_int(pilot.get("tokens")),
         seed=_as_int(pilot.get("seed")),

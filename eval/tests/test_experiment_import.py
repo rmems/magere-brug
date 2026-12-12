@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from magere_eval.experiment_import import (
+    PACK_PROVENANCE_FIELDS,
     SCHEMA_MULTIBLOCK_V1,
     SCHEMA_ROUTE_PRESERVATION_V1,
     ExperimentKind,
@@ -236,6 +237,17 @@ def test_import_route_preservation() -> None:
     assert row.scale_source == "least_squares"
     assert row.artifact_version == 1
     assert row.tokens == 256
+
+
+def test_route_control_keeps_measurements_without_quantization_metadata(tmp_path: Path) -> None:
+    raw = json.loads((FIXTURES / "route_preservation.sample.json").read_text())
+    raw["pilot"]["mode"] = "fp16_control"
+    path = tmp_path / "control.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    row = import_experiment(path).rows[0]
+    assert row.arm == "fp16_control"
+    assert row.route_top1_agreement == pytest.approx(0.6396484375)
+    assert all(getattr(row, field) is None for field in PACK_PROVENANCE_FIELDS)
 
 
 def test_unknown_shape_fails() -> None:

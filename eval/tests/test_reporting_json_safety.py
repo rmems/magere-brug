@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -159,6 +160,18 @@ def test_standalone_telemetry_artifact_is_valid_json(tmp_path: Path) -> None:
     assert payload["routing_entropy"] is None
     assert payload["kernel_occupancy"] is None
     assert payload["vram_bandwidth_gbps"] is None
+
+
+def test_git_provenance_is_independent_of_caller_directory(tmp_path: Path, monkeypatch) -> None:
+    from benchmarks import runner
+
+    monkeypatch.setattr(runner, "_EVALUATOR_ROOT", tmp_path)
+    assert runner.get_git_info() == ("unknown", "unknown")
+    (tmp_path / ".git").mkdir()
+    with patch.object(runner.subprocess, "run") as git:
+        git.return_value.stdout = "test"
+        assert runner.get_git_info() == ("test", "test")
+    assert [call.kwargs["cwd"] for call in git.call_args_list] == [tmp_path, tmp_path]
 
 
 def test_empty_dataset_list_is_rejected_before_any_reports(tmp_path: Path) -> None:

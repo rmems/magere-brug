@@ -151,6 +151,8 @@ def test_metrics_accumulator_maps_snn_overlay() -> None:
     )
     summary = accumulator.summary(total_time_s=1.0, vram_gb=14.0)
     assert summary.accuracy is None
+    assert summary.perplexity is None
+    assert summary.routing_entropy is None
     assert summary.firing_rate == pytest.approx(7.3875)
     assert summary.membrane_dv_dt == pytest.approx(0.4375)
     assert summary.spike_density == pytest.approx(0.3078)
@@ -234,6 +236,8 @@ def test_benchmark_merges_snn_into_json_and_csv(tmp_path: Path) -> None:
     assert row["membrane_dv_dt"] == pytest.approx(0.4375)
     assert row["telemetry_firing_rate"] == pytest.approx(7.3875)
     assert row["telemetry_model_family"] == "Olmoe"
+    assert row["routing_entropy"] == pytest.approx(0.8175)
+    assert row["routing_entropy"] == row["telemetry_routing_entropy"]
 
     with csv_files[0].open("r", encoding="utf-8") as handle:
         csv_row = next(csv.DictReader(handle))
@@ -306,6 +310,7 @@ def test_missing_corinth_dir_does_not_break_benchmark(tmp_path: Path) -> None:
     assert report["run"]["telemetry"]["firing_rate"] is None
     assert report["results"][0]["firing_rate"] is None
     assert report["results"][0]["accuracy"] is not None
+    assert report["results"][0]["routing_entropy"] is None
 
 
 def test_header_only_csv_has_zero_rows(tmp_path: Path) -> None:

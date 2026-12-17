@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from inspect import Parameter, signature
 from pathlib import Path
 
 import pytest
@@ -39,8 +40,7 @@ def test_unknown_profile_without_override_has_no_preset() -> None:
 
 
 def test_preset_requires_an_explicit_execution_kind() -> None:
-    with pytest.raises(TypeError, match="execution_kind"):
-        mock_performance(default_quantization_registry().get("fp16"))
+    assert signature(mock_performance).parameters["execution_kind"].default is Parameter.empty
 
 
 def test_mock_adapter_declares_capabilities_independent_of_profile() -> None:

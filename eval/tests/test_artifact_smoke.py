@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import tempfile
 from pathlib import Path
@@ -12,6 +13,13 @@ def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle)
+
+
+def _smoke_csv(output_dir: Path) -> dict[str, str]:
+    path, = (output_dir / "csv").glob("*.artifact-smoke.csv")
+    with path.open(encoding="utf-8", newline="") as handle:
+        row, = csv.DictReader(handle)
+    return row
 
 
 def test_select_artifact_prefers_existing_generated_awq() -> None:
@@ -104,7 +112,10 @@ def test_run_artifact_smoke_success_creates_reports() -> None:
         assert payload["result"]["runtime_format"] == "gguf"
         assert payload["result"]["perplexity"] is not None
         assert list((output_dir / "json").glob("*.artifact-smoke.json"))
-        assert list((output_dir / "csv").glob("*.artifact-smoke.csv"))
+        row = _smoke_csv(output_dir)
+        assert float(row["perplexity"]) == payload["result"]["perplexity"]
+        assert row["execution_kind"] == "mock"
+        assert row["perplexity_provenance"] == "mock_computed"
 
 
 def test_run_artifact_smoke_failure_creates_structured_failure_report() -> None:
@@ -125,7 +136,10 @@ def test_run_artifact_smoke_failure_creates_structured_failure_report() -> None:
         assert payload["result"]["status"] == "failed"
         assert payload["result"]["failure_reason"] == "GGUF source artifact path does not exist"
         assert list((output_dir / "json").glob("*.artifact-smoke.json"))
-        assert list((output_dir / "csv").glob("*.artifact-smoke.csv"))
+        row = _smoke_csv(output_dir)
+        assert row["perplexity"] == ""
+        assert row["execution_kind"] == "metadata_only"
+        assert row["perplexity_provenance"] == "unavailable"
 
 
 def test_binary_artifact_smoke_reports_only_metadata(tmp_path: Path) -> None:

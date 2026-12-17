@@ -359,7 +359,14 @@ def _write_reports(output_dir: Path, formats: list[str], payload: dict[str, Any]
     if "json" in formats:
         write_json(output_dir / "json" / f"{run_id}.artifact-smoke.json", payload)
     if "csv" in formats:
-        write_csv(output_dir / "csv" / f"{run_id}.artifact-smoke.csv", [payload["result"]])
+        evidence = payload["evidence"]
+        perplexity = next(metric for metric in evidence["metrics"] if metric["name"] == "perplexity")
+        row = {
+            **payload["result"],
+            "execution_kind": evidence["execution_kind"],
+            "perplexity_provenance": perplexity["provenance"],
+        }
+        write_csv(output_dir / "csv" / f"{run_id}.artifact-smoke.csv", [row])
 
 
 def _evaluate_smoke(

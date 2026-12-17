@@ -309,6 +309,17 @@ def digest_resolved_config(
     return sha256_hex(canonical_json_bytes(sanitized))
 
 
+def _is_token_count(key: str, value: Any) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and key.lower().replace("-", "_") in {
+            "tokens", "max_tokens", "max_new_tokens", "min_tokens",
+            "input_tokens", "output_tokens", "total_tokens",
+        }
+    )
+
+
 def sanitize_mapping(
     value: Mapping[str, Any],
     *,
@@ -322,7 +333,7 @@ def sanitize_mapping(
         key = str(raw_key)
         if drop_volatile and key.lower() in _TOP_LEVEL_VOLATILE_KEYS:
             continue
-        if _SECRET_KEY_RE.search(key):
+        if _SECRET_KEY_RE.search(key) and not _is_token_count(key, raw_value):
             out[key] = REDACTED
             continue
         out[key] = _sanitize_value(raw_value, home=home, username=username)

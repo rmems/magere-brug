@@ -95,13 +95,16 @@ def _jsonl_record(
         payload = json.loads(line)
     except json.JSONDecodeError as exc:
         raise ValueError(f"invalid json on line {line_number} in {path}") from exc
-    record = DatasetRecord(
-        prompt=payload["prompt"],
-        reference=payload.get("reference"),
-        choices=payload.get("choices"),
-        answer_index=payload.get("answer_index"),
-    )
-    validate_dataset_record(record)
+    try:
+        record = DatasetRecord(
+            prompt=payload["prompt"],
+            reference=payload.get("reference"),
+            choices=payload.get("choices"),
+            answer_index=payload.get("answer_index"),
+        )
+        validate_dataset_record(record)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"invalid record on line {line_number} in {path}: {exc}") from exc
     return record
 
 

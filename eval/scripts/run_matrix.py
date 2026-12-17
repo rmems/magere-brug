@@ -225,9 +225,13 @@ def _run_experiment_cli(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if _is_journal_config(args.config):
-        return _run_journal_cli(args)
-    return _run_experiment_cli(args)
+    try:
+        if _is_journal_config(args.config):
+            return _run_journal_cli(args)
+        return _run_experiment_cli(args)
+    except (OSError, ValueError, JournalMatrixError) as exc:
+        print(f"matrix failed: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

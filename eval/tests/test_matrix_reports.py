@@ -110,6 +110,9 @@ def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
     assert payload["matrix"]["cell_count"] == 2
     assert {row["quantization"] for row in payload["cells"]} == {"fp16", "ternary"}
     markdown = md_path.read_text(encoding="utf-8")
+    assert "Mock results" in markdown
+    assert "fixture results only" in markdown
+    assert "| mock | completed |" in markdown
     assert "Side-by-side cells" in markdown
     assert "Family aggregates" in markdown
     assert "olmoe" in markdown

@@ -4,7 +4,9 @@ import math
 from dataclasses import dataclass
 
 from benchmarks.datasets import DatasetRecord
-from benchmarks.models import Prediction
+from benchmarks.fixture_presets import mock_performance
+from benchmarks.models import Prediction, QuantizationProfile
+from magere_eval.evidence import ExecutionKind
 
 
 @dataclass(frozen=True)
@@ -21,9 +23,9 @@ class SnnMetricOverlay:
 class MetricsSummary:
     accuracy: float | None
     perplexity: float | None
-    throughput: float
-    latency_ms: float
-    vram_gb: float
+    throughput: float | None
+    latency_ms: float | None
+    vram_gb: float | None
     routing_entropy: float | None
     spike_density: float | None = None
     # Optional MoE and SNN measurements.
@@ -80,7 +82,13 @@ class MetricsAccumulator:
         self._lm_tokens += len(values)
         self._token_count += len(values)
 
-    def summary(self, total_time_s: float, vram_gb: float) -> MetricsSummary:
+    def adapter_summary(self, profile: QuantizationProfile, kind: ExecutionKind) -> MetricsSummary:
+        if kind is not ExecutionKind.MOCK:
+            return self.summary(None, None)
+        preset = mock_performance(profile, kind)
+        return self.summary(self._token_count / preset.speed_tps, preset.vram_gb)
+
+    def summary(self, total_time_s: float | None, vram_gb: float | None) -> MetricsSummary:
         accuracy = self._correct / self._scored if self._scored else None
         if self._lm_tokens:
             perplexity = math.exp(-self._lm_logprob_sum / self._lm_tokens)
@@ -88,8 +96,8 @@ class MetricsAccumulator:
             perplexity = math.exp(-self._logprob_sum / self._scored)
         else:
             perplexity = None
-        throughput = self._token_count / total_time_s if total_time_s else 0.0
-        latency_ms = (total_time_s / self._total * 1000.0) if self._total else 0.0
+        throughput = self._token_count / total_time_s if total_time_s else None
+        latency_ms = total_time_s / self._total * 1000.0 if total_time_s and self._total else None
 
         activity = self._snn or SnnMetricOverlay()
         return MetricsSummary(

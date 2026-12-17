@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +15,7 @@ from benchmarks import dataset_cache_hf
 from benchmarks.dataset_cache_io import (
     destination_occupied_by_live_entry,
     is_directory,
+    is_regular_file,
     is_symlink,
     lstat_or_none,
     open_dir_nofollow,
@@ -45,7 +47,12 @@ from benchmarks.dataset_cache_models import (
     parse_cache_mode,
     utc_timestamp,
 )
+from benchmarks.dataset_hf_pin import is_commit_sha
 from benchmarks.dataset_types import DatasetSpec
+
+
+def _needs_revision_pin(key: CacheKey) -> bool:
+    return bool(key.hf_id) and not is_commit_sha(key.revision)
 
 
 class DatasetCache:
@@ -73,7 +80,8 @@ class DatasetCache:
         return self.root / key.digest()
 
     def load(self, spec: DatasetSpec, fetch: DatasetFetchFn) -> CacheLoad:
-        key = self.key_for(spec)
+        requested = self.key_for(spec)
+        key = self._cached_key(requested)
         entry = self.entry_dir(key)
         existing = self._load_existing(entry, key)
         if existing is not None and self._use_existing_without_fetch():
@@ -84,30 +92,51 @@ class DatasetCache:
                 path=entry,
                 reason="missing-artifact",
             )
-        resolved_spec, key, entry, existing = self._resolve_hf_cache_target(
-            spec, key, entry, existing
-        )
-        if existing is not None and self._use_existing_without_fetch():
-            return existing
-        return self._fetch_and_store(resolved_spec, key, entry, existing, fetch)
+        spec, resolved = self._resolve_target(spec, requested)
+        if resolved != key:
+            entry = self.entry_dir(resolved)
+            existing = self._load_existing(entry, resolved)
+        if existing is None or not self._use_existing_without_fetch():
+            existing = self._fetch_and_store(spec, resolved, entry, existing, fetch)
+        if requested != resolved:
+            self._remember_revision(requested, resolved.revision)
+        return existing
 
-    def _resolve_hf_cache_target(
-        self,
-        spec: DatasetSpec,
-        key: CacheKey,
-        entry: Path,
-        existing: CacheLoad | None,
-    ) -> tuple[DatasetSpec, CacheKey, Path, CacheLoad | None]:
-        if not spec.hf_id:
-            return spec, key, entry, existing
-        resolved_revision = dataset_cache_hf.resolve_huggingface_revision(spec)
-        resolved_spec = replace(spec, revision=resolved_revision)
-        resolved_key = self.key_for(spec, resolved_revision=resolved_revision)
-        if resolved_key == key:
-            return resolved_spec, key, entry, existing
-        entry = self.entry_dir(resolved_key)
-        existing = self._load_existing(entry, resolved_key)
-        return resolved_spec, resolved_key, entry, existing
+    def _resolve_target(self, spec: DatasetSpec, requested: CacheKey) -> tuple[DatasetSpec, CacheKey]:
+        if not _needs_revision_pin(requested):
+            return spec, requested
+        revision = dataset_cache_hf.resolve_huggingface_revision(spec)
+        return replace(spec, revision=revision), replace(requested, revision=revision)
+
+    def _cached_key(self, requested: CacheKey) -> CacheKey:
+        """Resolve only a validated commit, never a path supplied by a cache file."""
+        if self.mode is CacheMode.ONLINE or not _needs_revision_pin(requested):
+            return requested
+        ref = self.root / f"{requested.digest()}.ref"
+        st = lstat_or_none(ref)
+        if st is None:
+            return requested
+        if not is_regular_file(st) or st.st_size != 40:
+            raise CacheValidationError("invalid cached revision", path=ref, reason="invalid-ref")
+        fd = open_dir_nofollow(self.root)
+        try:
+            revision = read_in_dir(fd, ref.name, self.root).decode("ascii", errors="replace")
+        finally:
+            os.close(fd)
+        if not is_commit_sha(revision):
+            raise CacheValidationError("invalid cached revision", path=ref, reason="invalid-ref")
+        return replace(requested, revision=revision)
+
+    def _remember_revision(self, requested: CacheKey, revision: str) -> None:
+        # Publish after the immutable entry is available, including on a resolved cache hit.
+        ref = self.root / f"{requested.digest()}.ref"
+        fd, temporary = tempfile.mkstemp(dir=self.root)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(revision.encode("ascii"))
+            os.replace(temporary, ref)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
 
     def _load_existing(self, entry: Path, key: CacheKey) -> CacheLoad | None:
         if lstat_or_none(entry) is None:
@@ -135,6 +164,8 @@ class DatasetCache:
         fetch: DatasetFetchFn,
     ) -> CacheLoad:
         fetched = fetch(spec)
+        if key.hf_id and fetched.resolved_revision != key.revision:
+            raise CacheValidationError("fetched revision differs from pin", path=entry, reason="revision-mismatch")
         payload = encode_records(
             fetched.records, allow_empty_prompt=fetched.allow_empty_prompt
         )

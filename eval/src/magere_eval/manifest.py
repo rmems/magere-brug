@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -136,6 +136,17 @@ class _Handoff(BaseModel):
     source_manifest: Path | None = None
 
 
+def _artifact_path(base: Path, raw: str) -> str:
+    # Also reject Windows drives and parent components when running on POSIX.
+    relative = PureWindowsPath(raw)
+    if relative.anchor or ".." in relative.parts:
+        raise ValueError("native artifact path must be relative without parent components")
+    resolved = (base / raw).resolve()
+    if not resolved.is_relative_to(base):
+        raise ValueError("native artifact path escapes its manifest directory")
+    return str(resolved)
+
+
 class _NativeArtifact(BaseModel):
     format: str
     path: str | None = None
@@ -149,10 +160,12 @@ class _NativeArtifact(BaseModel):
             "format": self.format,
             "url": self.source_url,
             "checksum_sha256": (self.checksum or {}).get("sha256"),
-            "path": str(base / path) if path else None,
+            "path": None,
         }
         if self.format == "hf_repo":
-            fields.update(format=ArtifactFormat.HF, path=None, hf_repo_id=path)
+            fields.update(format=ArtifactFormat.HF, hf_repo_id=path)
+        elif path:
+            fields["path"] = _artifact_path(base, path)
         return fields
 
 
@@ -219,8 +232,21 @@ def _load_handoff(raw: dict[str, Any], path: Path) -> ModelManifest:
     native = _NativeManifest.model_validate(_read_document(emitted_path))
     if (native.metadata.manifest_id, native.model.slug) != (handoff.manifest_ref, handoff.model_slug):
         raise ValueError("handoff identity does not match the emitted manifest")
-    source_path = path.parent / handoff.source_manifest if handoff.source_manifest else emitted_path
-    return native.to_eval_manifest(source_path.parent)
+    return native.to_eval_manifest(_source_base(path, handoff.source_manifest, native))
+
+
+def _source_base(path: Path, declared: Path | None, native: _NativeManifest) -> Path:
+    if declared is None:
+        artifacts = (native.source_artifact, native.generated_artifact)
+        if any(a and a.path and a.format != "hf_repo" for a in artifacts):
+            raise ValueError("handoff lacks source_manifest for local artifacts; load the original manifest")
+        return path.parent.parent / "manifests"
+
+    # Rust writes handoff/ and manifests/ as siblings under the registration root.
+    source = (path.parent / declared).resolve()
+    if not source.is_relative_to(path.parent.parent) or not source.is_file():
+        raise ValueError("handoff source_manifest must be a file inside the registration root")
+    return source.parent
 
 
 def _emitted_manifest(path: Path, declared_path: Path) -> Path:
@@ -229,9 +255,8 @@ def _emitted_manifest(path: Path, declared_path: Path) -> Path:
     if (
         path.parent.name != "handoff"
         or emitted_path.resolve() != emitted_path
+        or declared != emitted_path
         or not emitted_path.is_file()
-        or not declared.is_file()
-        or not emitted_path.samefile(declared)
     ):
         raise ValueError("handoff must reference its sibling copy in the manifests directory")
     return emitted_path

@@ -129,16 +129,13 @@ def records_from_hf(
     _require_fetch_spec(spec)
     path = normalized_cache_path(spec)
     cached = _fresh_hit(path, spec, None)
-    if cached is not None and not refresh:
+    if cached is not None and (not refresh or not allow_fetch):
         return cached
-    remote = _online_commit(spec, allow_fetch)
-    hit = _fresh_hit(path, spec, remote)
-    if hit is not None:
-        return hit
     if not allow_fetch:
         raise _cache_miss_error(spec)
+    remote = _online_commit(spec, allow_fetch)
     try:
-        return _fetch_mapped_from_hf(path, spec, map_row, remote)
+        return _fetch_mapped_from_hf(path, spec, map_row, remote, refresh=refresh)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         if cached is not None:
             cached[1]["stale"] = True
@@ -474,10 +471,16 @@ def _fetch_mapped_from_hf(
     spec: MappedHfSpec,
     map_row: RowMapper,
     remote: str | None,
+    *,
+    refresh: bool,
 ) -> CacheHit:
+    if not refresh:
+        hit = _fresh_hit(path, spec, remote)
+        if hit is not None:
+            return hit
     revision = remote if remote is not None else spec.revision
     mapped, skipped = _map_hf_split(spec, map_row, revision)
-    winner = _same_commit_winner(path, spec, revision)
+    winner = None if refresh else _same_commit_winner(path, spec, revision)
     if winner is not None:
         return winner
     _persist_mapped_cache(path, mapped, spec, _stored_revision(revision))

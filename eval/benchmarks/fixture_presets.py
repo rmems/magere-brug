@@ -47,7 +47,7 @@ def _require_positive(label: str, name: str, value: float | None) -> float:
 
 
 def mock_performance(
-    profile: QuantizationProfile, execution_kind: ExecutionKind = ExecutionKind.MOCK
+    profile: QuantizationProfile, execution_kind: ExecutionKind
 ) -> MockPerformance:
     """Fixture speed/VRAM for ``profile``; refuses any non-mock execution."""
     if execution_kind is not ExecutionKind.MOCK:

@@ -1,0 +1,117 @@
+"""Input validation, portability and evidence boundaries for both matrix runners."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from benchmarks.dataset_types import DatasetRecord, DatasetSpec, LoadedDataset
+from benchmarks.journal import JournalError, ResumeJournal, encode_record
+from benchmarks.matrix import CellIdentity, MatrixError, RetryPolicy, inputs_checksum
+from benchmarks.matrix_session import execute_cell
+from benchmarks.models import ModelSpec, Prediction, default_quantization_registry
+from benchmarks.runner import _EvalContext, _evaluate_dataset
+from benchmarks.telemetry import collect_telemetry_snapshot
+from magere_eval.evidence import ExecutionKind
+from magere_eval.matrix import CellOutcome, load_experiment_matrix
+from magere_eval.matrix_reports import _render_markdown, write_matrix_reports
+from magere_eval.matrix_runner import build_matrix_report
+from scripts.run_matrix import main
+from tests.matrix_fixtures import RecordingExecutor, make_runner, mini_config
+
+
+def test_journal_dataset_revision_identifies_inputs() -> None:
+    dataset = DatasetSpec(name="wiki", source="hf", hf_id="owner/data", revision="a" * 40)
+    cell = CellIdentity(ModelSpec("mock", "m"), "fp16", dataset, 42, "v1")
+    other = replace(cell, dataset=replace(dataset, revision="b" * 40))
+    assert cell.fingerprint() != other.fingerprint()
+    assert inputs_checksum(dataset) != inputs_checksum(other.dataset)
+
+
+@pytest.mark.parametrize("value", ["false", 0, 1, None])
+def test_retry_failed_requires_a_json_boolean(value) -> None:
+    with pytest.raises(MatrixError, match="boolean"):
+        RetryPolicy.from_dict({"retry_failed": value})
+
+
+@pytest.mark.parametrize("content", [None, "{broken"])
+def test_cli_reports_unreadable_matrix(tmp_path, capsys, content) -> None:
+    config = tmp_path / "matrix.json"
+    if content is not None:
+        config.write_text(content, encoding="utf-8")
+    assert main(["--config", str(config)]) == 1
+    assert capsys.readouterr().err.startswith("matrix failed:")
+
+
+def test_journal_preserves_records_after_corruption_and_releases_lock(tmp_path: Path) -> None:
+    path = tmp_path / "journal.jsonl"
+    later = encode_record({"kind": "transition", "state": "succeeded"})
+    data = encode_record({"kind": "header"}) + b"broken\n" + later
+    path.write_bytes(data)
+    journal = ResumeJournal(path)
+    with pytest.raises(JournalError, match="before end"):
+        journal.open()
+    assert path.read_bytes() == data
+    other = ResumeJournal(path)
+    with pytest.raises(JournalError, match="before end"):
+        other.open()
+
+
+def test_classic_resume_after_moving_config_and_dataset(tmp_path: Path) -> None:
+    output = tmp_path / "out"
+    for name in ("a", "b"):
+        base = tmp_path / name
+        base.mkdir()
+        matrix = load_experiment_matrix(mini_config(base))
+        executor = RecordingExecutor()
+        make_runner(matrix, output, executor=executor).run()
+        assert bool(executor.calls) == (name == "a")
+
+
+def test_missing_baseline_warns_and_allows_single_profile(tmp_path: Path) -> None:
+    config = mini_config(tmp_path, quantization=["awq"])
+    with pytest.warns(UserWarning, match="no fp16 baseline"):
+        matrix = load_experiment_matrix(config)
+    assert {cell.quantization for cell in matrix.cells} == {"awq"}
+
+
+def test_failed_and_skipped_cells_have_csv_rows_and_escaped_headers(tmp_path: Path) -> None:
+    matrix = load_experiment_matrix(mini_config(tmp_path))
+    outcomes = [CellOutcome.failed(matrix.cells[0], "error"), CellOutcome.skipped(matrix.cells[1])]
+    report = build_matrix_report(matrix, outcomes, run_id="failed")
+    paths = write_matrix_reports(report, tmp_path, ["csv", "json", "markdown"])
+    csv = paths["csv"].read_text(encoding="utf-8")
+    assert "failed" in csv and "skipped" in csv
+    assert report.completed == 0
+    text = "bad\n<script>\x60[link](url)"
+    markdown = _render_markdown(replace(report, matrix_name=text, run_id=text, baseline_quantization=text))
+    assert "<script>" not in markdown and "[link]" not in markdown and "\x60" not in markdown
+    assert markdown.count("&lt;script&gt;") == 3
+
+
+def test_non_mock_score_has_no_synthetic_timings_or_vram(monkeypatch) -> None:
+    class Adapter:
+        spec = ModelSpec("measured", "toy")
+        execution_kind = ExecutionKind.MEASURED
+
+        def predict(self, record, rng):
+            return Prediction("answer", -1.0, 1)
+
+    dataset = LoadedDataset(
+        spec=DatasetSpec(name="toy"), records=[DatasetRecord(prompt="q", reference="answer")],
+        metadata={},
+    )
+    adapter = Adapter()
+    profile = default_quantization_registry().get("fp16")
+    ctx = _EvalContext(seed=1, telemetry=collect_telemetry_snapshot())
+    result = _evaluate_dataset(adapter, profile, dataset, ctx)
+    assert result.metrics.accuracy == 1.0
+    assert result.metrics.throughput is result.metrics.latency_ms is result.metrics.vram_gb is None
+
+    monkeypatch.setattr("benchmarks.matrix_session.build_model_adapter", lambda *_: adapter)
+    identity = CellIdentity(adapter.spec, "fp16", dataset.spec, 1, "v1")
+    metrics = execute_cell(identity, dataset)["metrics"]
+    assert metrics["accuracy"] == 1.0
+    assert metrics["throughput"] is metrics["latency_ms"] is metrics["vram_gb"] is None

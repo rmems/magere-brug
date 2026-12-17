@@ -68,15 +68,16 @@ cannot request calibration or disable registration.
 
 Start with [the GGUF recipe](../configs/recipes/register-gguf-example.json).
 The first two commands work with the example paths. For the last two,
-point the recipe at a manifest for an existing local GGUF file. A
+point the recipe at a manifest for an existing local GGUF file under the
+manifest directory. Use a relative artifact path for evaluation. A
 safetensors source also requires an existing file at apply time.
 
 ```bash
 recipe=configs/recipes/register-gguf-example.json
 target/debug/magere recipe validate "$recipe"
 target/debug/magere recipe inspect "$recipe"
-target/debug/magere recipe apply "$recipe" --registry artifacts/registry.json
-bash eval/scripts/run_smoke_benchmark.sh artifacts/handoff/olmoe-1b-7b-instruct-v1.json
+target/debug/magere recipe apply "$recipe" --registry registry.json
+bash eval/scripts/run_smoke_benchmark.sh handoff/olmoe-1b-7b-instruct-v1.json
 ```
 
 For registration alone, use `magere register <manifest> --registry <file>`.
@@ -98,9 +99,11 @@ accepts the earlier `magere-brug/combine-for-ai-handoff/1` schema as well.
 
 Keep the handoff beside its matching manifest directory. The reader checks
 that the referenced copy is the sibling with the same filename and that the
-manifest ID and model slug match. It resolves relative artifact paths from
-the original manifest location. If an older handoff lacks this location,
-pass the original manifest directly.
+manifest ID and model slug match. The source manifest must exist under the
+registration root that contains both directories. If it lives elsewhere,
+or a legacy handoff omits its location, pass the original manifest directly.
+Native local artifact paths must be relative to that manifest and stay
+inside its directory. A Hub repository ID is independent of the filesystem.
 
 ## Evaluation and evidence
 

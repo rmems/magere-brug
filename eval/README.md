@@ -35,6 +35,9 @@ bash scripts/run_smoke_benchmark.sh configs/manifests/safetensors_hf.sample.json
 The first argument can be a native model manifest, a JSON or YAML evaluation
 manifest, or a [registration handoff](../docs/ARCHITECTURE.md#registration-and-handoffs).
 The sample supplies a Hugging Face repository ID. No weights are downloaded.
+Use relative local paths under the native manifest directory. For handoffs,
+keep the original manifest under the registration root or pass the original
+manifest directly.
 A generated artifact marked successful or partial needs a local file. If
 none of those files exists, the check fails even when the original source is
 available. Planned outputs allow a source check. Binary outputs receive a metadata
@@ -57,7 +60,10 @@ uv run --frozen python scripts/run_matrix.py --config configs/matrix/corinth_can
 ```
 
 Use separate `--output-dir` paths for independent campaigns. For journal
-runs set the seed and selected datasets. For classic runs, use `--fresh`
+runs set the seed and selected datasets in the config. Both runners use
+config-relative dataset names and verify local contents on resume. Moving
+a checkout preserves matching results. If a saved run predates portable
+dataset identities, start in a new output directory. For classic runs, use `--fresh`
 when dataset contents change or saved progress predates fingerprinting.
 The larger JSON and TOML examples describe the same 21 mock cells across
 six model families.

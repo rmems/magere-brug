@@ -53,6 +53,7 @@ def inputs_checksum(dataset: DatasetSpec) -> str | None:
         return sha256_hex(path.read_bytes())
     payload = {
         "hf_id": dataset.hf_id,
+        "revision": dataset.revision,
         "hf_subset": dataset.hf_subset,
         "max_samples": dataset.max_samples,
         "source": dataset.source,
@@ -87,7 +88,8 @@ class CellIdentity:
                 "hf_subset": self.dataset.hf_subset,
                 "max_samples": self.dataset.max_samples,
                 "name": self.dataset.name,
-                "path": self.dataset.path,
+                "path": self.dataset.config_relative_path or self.dataset.path,
+                "revision": self.dataset.revision,
                 "source": self.dataset.source,
                 "split": self.dataset.split,
             },
@@ -132,8 +134,11 @@ class RetryPolicy:
     @staticmethod
     def from_dict(raw: Mapping[str, Any] | None) -> "RetryPolicy":
         raw = raw or {}
+        retry_failed = raw.get("retry_failed", False)
+        if not isinstance(retry_failed, bool):
+            raise MatrixError("retry_failed must be a boolean")
         return RetryPolicy(
-            retry_failed=bool(raw.get("retry_failed", False)),
+            retry_failed=retry_failed,
             max_attempts=int(raw.get("max_attempts", 1)),
         )
 
@@ -157,11 +162,13 @@ class MatrixDefinition:
     fingerprint: str
 
     @staticmethod
-    def from_dict(raw: Mapping[str, Any]) -> "MatrixDefinition":
+    def from_dict(raw: Mapping[str, Any], *, config_dir: Path | None = None) -> "MatrixDefinition":
         name = validate_matrix_name(str(raw.get("matrix_name", "")))
         config_revision = str(raw.get("config_revision", "1"))
         seed = int(raw.get("seed", 0))
         models, quantizations, datasets = _parse_axes(raw)
+        if config_dir is not None:
+            datasets = tuple(spec.for_matrix(config_dir) for spec in datasets)
         retry_raw = raw.get("retry")
         retry = RetryPolicy.from_dict(retry_raw if isinstance(retry_raw, dict) else None)
         cells = expand_cells(models, quantizations, datasets, seed, config_revision)

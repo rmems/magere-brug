@@ -91,8 +91,7 @@ def replay_journal(path: Path) -> JournalReplay:
 
     A truncated last line, a CRC mismatch, or a malformed JSON object at the
     end is reported as ``truncated_tail`` and is *not* applied. Earlier valid
-    records are preserved. Corruption after a valid prefix is treated as the
-    start of the tail (append-only files should not have holes in the middle).
+    records are preserved. Refuse recovery if it would discard a later record.
     """
 
     if not path.exists():
@@ -120,7 +119,9 @@ def replay_journal(path: Path) -> JournalReplay:
             if not line:
                 raise JournalError("empty journal line")
             records.append(decode_record_line(line))
-        except JournalError:
+        except JournalError as exc:
+            if data[newline + 1:].strip():
+                raise JournalError(f"corrupt journal before end of file at byte {offset}") from exc
             return JournalReplay(
                 records=tuple(records),
                 valid_bytes=offset,
@@ -168,13 +169,16 @@ class ResumeJournal:
             self._lock.close()
             self._lock = None
             raise JournalError(f"matrix journal is locked: {self.path}") from exc
-        if reset:
-            # Reset only after the exclusive lock is held so a rejected
-            # concurrent --fresh run cannot unlink an in-use journal.
-            self.path.unlink(missing_ok=True)
-        replay = recover_journal_file(self.path)
-        self._handle = self.path.open("ab")
-        return replay
+        try:
+            if reset:
+                # Only reset after acquiring the exclusive lock.
+                self.path.unlink(missing_ok=True)
+            replay = recover_journal_file(self.path)
+            self._handle = self.path.open("ab")
+            return replay
+        except (JournalError, OSError):
+            self.close()
+            raise
 
     def append(self, body: Mapping[str, Any]) -> None:
         if self._handle is None:

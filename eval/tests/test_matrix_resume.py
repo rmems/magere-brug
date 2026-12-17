@@ -70,7 +70,11 @@ def test_duplicate_cell_ids_are_rejected_before_execution() -> None:
 
 
 def test_journal_cell_uses_language_model_corpus_scoring(monkeypatch) -> None:
+    from magere_eval.evidence import ExecutionKind
+
     class RecordingAdapter:
+        execution_kind = ExecutionKind.MOCK
+
         def __init__(self) -> None:
             self.spec = ModelSpec(backend="mock", name="toy", revision="r1")
             self.calls: list[str] = []
@@ -380,7 +384,7 @@ def test_distinct_dataset_identity_fields_load_separately(tmp_path: Path) -> Non
     assert sorted(counts) == [1, 2]
 
 
-def test_relative_dataset_paths_are_resolved_into_cell_ids(tmp_path: Path) -> None:
+def test_moved_matrix_reuses_only_unchanged_relative_dataset(tmp_path: Path) -> None:
     left = tmp_path / "left"
     right = tmp_path / "right"
     left.mkdir()
@@ -413,7 +417,16 @@ def test_relative_dataset_paths_are_resolved_into_cell_ids(tmp_path: Path) -> No
     right_cfg.write_text(json.dumps(raw), encoding="utf-8")
     left_id = load_matrix_config(left_cfg).cells[0].cell_id()
     right_id = load_matrix_config(right_cfg).cells[0].cell_id()
-    assert left_id != right_id
+    assert left_id == right_id
+    output = tmp_path / "out"
+    run_matrix(left_cfg, output)
+    # Same relative name but different bytes must execute again.
+    changed = run_matrix(right_cfg, output)
+    assert changed.statuses[right_id].state is CellState.SUCCEEDED
+    assert changed.statuses[right_id].retry_count == 1
+    (left / "data.jsonl").write_bytes((right / "data.jsonl").read_bytes())
+    moved = run_matrix(left_cfg, output)
+    assert moved.statuses[left_id].state is CellState.SKIPPED
 
 
 def test_changed_dataset_bytes_requeue_successful_cell(tmp_path: Path) -> None:

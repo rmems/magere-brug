@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 from enum import Enum
+from pathlib import Path
 from typing import Protocol
 
 
@@ -39,6 +41,18 @@ class DatasetSpec:
     cache_mode: str | None = None
     cache_root: str | None = None
     upstream_license: str | None = None
+    config_relative_path: str | None = None
+
+    def for_matrix(self, config_dir: Path) -> DatasetSpec:
+        """Use the local file for I/O and its config-relative name for resume."""
+        if not self.path:
+            return self
+        resolved = (config_dir / self.path).resolve()
+        try:
+            relative = Path(os.path.relpath(resolved, config_dir.resolve()))
+        except ValueError:  # A Windows path on another drive has no relative form.
+            relative = resolved
+        return replace(self, path=str(resolved), config_relative_path=relative.as_posix())
 
     def __post_init__(self) -> None:
         _require_non_negative_int("max_samples", self.max_samples)

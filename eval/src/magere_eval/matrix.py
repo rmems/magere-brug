@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, replace
+import warnings
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -153,7 +154,14 @@ def _cartesian_cells(
     datasets = tuple(_resolve_dataset(raw, base_path) for raw in config.datasets)
     cells: list[MatrixCell] = []
     for model_cfg in config.models:
-        cells.extend(_cells_for_model(model_cfg, datasets, registry, default_quants))
+        expanded = _cells_for_model(model_cfg, datasets, registry, default_quants)
+        if not any(cell.quantization == config.baseline_quantization for cell in expanded):
+            warnings.warn(
+                f"{model_cfg.name} has no {config.baseline_quantization} baseline. "
+                "Comparison metrics will be unavailable.",
+                stacklevel=2,
+            )
+        cells.extend(expanded)
     return cells
 
 
@@ -233,10 +241,13 @@ def matrix_execution_fingerprint(matrix: ExperimentMatrix, *, seed: int) -> str:
 
 def _local_dataset_fingerprints(matrix: ExperimentMatrix) -> list[str]:
     base = matrix.config_path.parent if matrix.config_path is not None else Path(".")
-    paths = sorted({cell.dataset.path for cell in matrix.cells if cell.dataset.path})
+    paths = sorted({
+        (cell.dataset.config_relative_path or cell.dataset.path, cell.dataset.path)
+        for cell in matrix.cells if cell.dataset.path
+    })
     fingerprints = []
-    for name in paths:
-        path = base / name
+    for name, location in paths:
+        path = base / location
         try:
             with path.open("rb") as handle:
                 digest = hashlib.file_digest(handle, "sha256").hexdigest()
@@ -257,8 +268,9 @@ def cell_progress_spec(cell: MatrixCell) -> dict[str, Any]:
         "dataset": dataset.name,
         "dataset_split": dataset.split,
         "dataset_source": dataset.source,
-        "dataset_path": dataset.path,
+        "dataset_path": dataset.config_relative_path or dataset.path,
         "dataset_hf_id": dataset.hf_id,
+        "dataset_revision": dataset.revision,
         "dataset_hf_subset": dataset.hf_subset,
         "dataset_max_samples": dataset.max_samples,
     }
@@ -302,8 +314,8 @@ def comparison_metrics(
         return ComparisonMetrics(
             relative_accuracy_drop=0.0 if baseline.accuracy is not None else None,
             compression_ratio=1.0,
-            throughput_gain=1.0,
-            vram_savings=0.0,
+            throughput_gain=1.0 if baseline.throughput is not None else None,
+            vram_savings=0.0 if baseline.vram_gb is not None else None,
         )
     return ComparisonMetrics(
         relative_accuracy_drop=relative_drop(baseline.accuracy, treatment.accuracy),
@@ -420,6 +432,8 @@ def dataset_payload(spec: DatasetSpec) -> dict[str, Any]:
     }
     if spec.path is not None:
         payload["path"] = spec.path
+    if spec.revision is not None:
+        payload["revision"] = spec.revision
     if spec.hf_id is not None:
         payload["hf_id"] = spec.hf_id
     if spec.hf_subset is not None:
@@ -455,11 +469,7 @@ def _resolve_dataset(entry: MatrixDatasetConfig, base_path: Path) -> DatasetSpec
         spec = DatasetSpec.from_dict(raw)
     except KeyError as exc:
         raise MatrixError(f"invalid dataset entry: missing {exc}") from exc
-    if spec.path:
-        path = Path(spec.path)
-        if not path.is_absolute():
-            spec = replace(spec, path=str((base_path / path).resolve()))
-    return spec
+    return spec.for_matrix(base_path)
 
 
 def _excluded(cell: MatrixCell, rules: list[MatrixExclude]) -> bool:

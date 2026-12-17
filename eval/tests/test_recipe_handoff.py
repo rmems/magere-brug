@@ -44,7 +44,8 @@ def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
     (tmp_path / "manifests").mkdir()
     (tmp_path / "handoff").mkdir()
     manifest_path = tmp_path / "manifests" / "toy-v1.json"
-    _write_json(manifest_path, _native_manifest(str(tmp_path / "model.gguf")))
+    native = _native_manifest("model.gguf")
+    _write_json(manifest_path, native)
     handoff_path = tmp_path / "handoff" / "toy-v1.json"
     handoff = {
         "schema": "magere-brug/combine-for-ai-handoff/1",
@@ -53,6 +54,12 @@ def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
         "emitted_manifest": str(manifest_path),
     }
     _write_json(handoff_path, handoff)
+    with pytest.raises(ValueError, match="lacks source_manifest"):
+        load_manifest(handoff_path)
+
+    native["source_artifact"] = {"format": "hf_repo", "path": "owner/toy"}
+    native.pop("generated_artifact")
+    _write_json(manifest_path, native)
     assert load_manifest(handoff_path) == load_manifest(manifest_path)
 
     _write_json(handoff_path, {**handoff, "manifest_ref": "other"})
@@ -89,13 +96,13 @@ def test_recipe_apply_handoff_runs_ternary_smoke(tmp_path: Path, target: str) ->
     # argv[0] is the display name. The absolute workspace binary is passed
     # explicitly so the test never searches PATH for a different installation.
     subprocess.run(  # nosec B603 B607
-        ["magere", "recipe", "apply", "recipe.json", "--registry", "out/registry.json"],
+        ["magere", "recipe", "apply", "recipe.json", "--registry", "registry.json"],
         executable=binary,
         timeout=30,
         cwd=tmp_path,
         check=True,
     )
-    handoff_path = tmp_path / "out" / "handoff" / "toy-v1.json"
+    handoff_path = tmp_path / "handoff" / "toy-v1.json"
     handoff = json.loads(handoff_path.read_bytes())
     assert handoff["schema"] == "magere-brug/quantization-eval-handoff/1"
     assert handoff["benchmark_linkage"]["status"] == "ready"
@@ -108,3 +115,46 @@ def test_recipe_apply_handoff_runs_ternary_smoke(tmp_path: Path, target: str) ->
     failed = run_artifact_smoke(handoff_path, tmp_path / "reports", ["json"])["result"]
     assert failed["status"] == "failed"
     assert "Generated artifact path" in failed["failure_reason"]
+
+
+@pytest.mark.parametrize("field", ["source_artifact", "generated_artifact"])
+def test_native_files_stay_under_the_manifest(tmp_path: Path, field: str) -> None:
+    base = tmp_path / "base"
+    base.mkdir()
+    path = base / "native.json"
+    outside = tmp_path / "other"
+    outside.write_bytes(b"fixture")
+    raw = _native_manifest("model.gguf")
+    for invalid in ("../other", str(outside), r"C:\other", r"..\other"):
+        raw[field]["path"] = invalid
+        _write_json(path, raw)
+        with pytest.raises(ValueError, match="native artifact path"):
+            load_manifest(path)
+    alias = base / "alias"
+    alias.symlink_to(outside)
+    raw[field]["path"] = alias.name
+    _write_json(path, raw)
+    with pytest.raises(ValueError, match="escapes"):
+        load_manifest(path)
+
+
+def test_handoff_rejects_missing_or_external_source(tmp_path: Path) -> None:
+    root = tmp_path / "registration"
+    (root / "manifests").mkdir(parents=True)
+    (root / "handoff").mkdir()
+    emitted = root / "manifests" / "toy-v1.json"
+    original = tmp_path / "original.json"
+    _write_json(emitted, _native_manifest("model.gguf"))
+    original.write_bytes(emitted.read_bytes())
+    (root / "alias").symlink_to(original)
+    handoff = root / "handoff" / emitted.name
+    for source in (str(original), "../../original.json", "../alias", "../gone.json"):
+        _write_json(handoff, {
+            "schema": "magere-brug/quantization-eval-handoff/1",
+            "manifest_ref": "toy-v1",
+            "model_slug": "toy",
+            "emitted_manifest": "../manifests/toy-v1.json",
+            "source_manifest": source,
+        })
+        with pytest.raises(ValueError, match="source_manifest"):
+            load_manifest(handoff)

@@ -26,7 +26,7 @@ def test_default_profiles_carry_no_performance_numbers() -> None:
 def test_mock_presets_cover_default_profiles_and_are_mock_only() -> None:
     registry = default_quantization_registry()
     for name in registry.supported_names():
-        assert mock_performance(registry.get(name)) == MOCK_PERFORMANCE_PRESETS[name]
+        assert mock_performance(registry.get(name), ExecutionKind.MOCK) == MOCK_PERFORMANCE_PRESETS[name]
         for kind in (ExecutionKind.MEASURED, ExecutionKind.IMPORTED, ExecutionKind.METADATA_ONLY):
             with pytest.raises(ValueError, match="fixture-only"):
                 mock_performance(registry.get(name), kind)
@@ -35,7 +35,12 @@ def test_mock_presets_cover_default_profiles_and_are_mock_only() -> None:
 def test_unknown_profile_without_override_has_no_preset() -> None:
     profile = QuantizationProfile("x", "fp8", "x", 8, True, "n")
     with pytest.raises(ValueError, match="no mock performance preset"):
-        mock_performance(profile)
+        mock_performance(profile, ExecutionKind.MOCK)
+
+
+def test_preset_requires_an_explicit_execution_kind() -> None:
+    with pytest.raises(TypeError, match="execution_kind"):
+        mock_performance(default_quantization_registry().get("fp16"))
 
 
 def test_mock_adapter_declares_capabilities_independent_of_profile() -> None:
@@ -102,7 +107,7 @@ def test_mock_overrides_must_be_positive_and_finite(bad: float) -> None:
     for kwargs in ({"speed_tps": bad, "vram_gb": 1.0}, {"speed_tps": 1.0, "vram_gb": bad}):
         profile = QuantizationProfile("x", "fp8", "x", 8, True, "n", **kwargs)
         with pytest.raises(ValueError, match="finite and > 0"):
-            mock_performance(profile)
+            mock_performance(profile, ExecutionKind.MOCK)
 
 
 def test_smoke_data_provenance_distinguishes_bundled_from_supplied(tmp_path: Path) -> None:

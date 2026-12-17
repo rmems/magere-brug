@@ -164,3 +164,29 @@ def test_missing_generated_file_cannot_pass_on_source(tmp_path: Path) -> None:
     assert result["status"] == "failed"
     assert result["generated_format"] == "ternary"
     assert result["perplexity"] is None
+
+
+def test_generated_gguf_is_checked_instead_of_hf_source(tmp_path: Path) -> None:
+    import hashlib
+
+    manifest = tmp_path / "manifest.json"
+    weights = tmp_path / "quantized.gguf"
+    weights.write_bytes(b"fixture")
+    _write_json(manifest, {
+        "model_name": "toy",
+        "source_artifact": {"format": "hf", "hf_repo_id": "owner/toy"},
+        "generated_artifacts": [{"format": "gguf", "status": "success", "path": weights.name}],
+    })
+    payload = run_artifact_smoke(manifest, tmp_path / "reports", ["json"])
+    assert payload["result"]["status"] == "success"
+    assert payload["result"]["runtime_format"] == "generated_gguf"
+    assert Path(payload["result"]["artifact_path"]) == weights
+    assert payload["evidence"]["source_artifact_sha256"] == hashlib.sha256(b"fixture").hexdigest()
+
+
+def test_failed_smoke_reports_do_not_collide_with_a_frozen_clock(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("benchmarks.artifact_smoke.time.time", lambda: 42.0)
+    for _ in range(2):
+        run_artifact_smoke(tmp_path / "missing.json", tmp_path, ["json", "csv"])
+    assert len(list((tmp_path / "json").glob("*.json"))) == 2
+    assert len(list((tmp_path / "csv").glob("*.csv"))) == 2

@@ -81,6 +81,7 @@ class MatrixDatasetConfig(BaseModel):
     path: str | None = None
     hf_id: str | None = None
     hf_subset: str | None = None
+    revision: str | None = None
     max_samples: int | None = Field(default=None, ge=1)
 
 

@@ -224,23 +224,9 @@ def _visible_cuda_device(
     *,
     uuid_to_name: dict[str, str],
 ) -> str | None:
-    if _cuda_visibility_token_invalid(token):
-        return None
-    if token.isdigit():
+    if token.isascii() and token.isdecimal():
         return _cuda_device_by_index(devices, int(token))
-    lowered = token.lower()
-    mapped = _cuda_device_by_uuid(lowered, uuid_to_name)
-    if mapped is not None:
-        return mapped
-    return _cuda_device_by_name(devices, lowered)
-
-
-def _cuda_visibility_token_invalid(token: str) -> bool:
-    if not token:
-        return True
-    if token.lstrip("+-").isdigit():
-        return int(token) < 0
-    return False
+    return _cuda_device_by_uuid(token.lower(), uuid_to_name)
 
 
 def _cuda_device_by_index(devices: tuple[str, ...], index: int) -> str | None:
@@ -252,15 +238,12 @@ def _cuda_device_by_index(devices: tuple[str, ...], index: int) -> str | None:
 def _cuda_device_by_uuid(lowered: str, uuid_to_name: dict[str, str]) -> str | None:
     if not lowered.startswith(("gpu-", "mig-")):
         return None
-    return uuid_to_name.get(lowered)
-
-
-def _cuda_device_by_name(devices: tuple[str, ...], lowered: str) -> str | None:
-    for device in devices:
-        name = device.lower()
-        if name == lowered or lowered in name:
-            return device
-    return None
+    if lowered in uuid_to_name:
+        return uuid_to_name[lowered]
+    if not lowered.startswith("gpu-") or lowered == "gpu-":
+        return None
+    matches = [name for uuid, name in uuid_to_name.items() if uuid.startswith(lowered)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _apply_cuda_visibility(devices: tuple[str, ...]) -> tuple[str, ...]:
@@ -269,8 +252,6 @@ def _apply_cuda_visibility(devices: tuple[str, ...]) -> tuple[str, ...]:
         return devices
     stripped = raw.strip()
     if not stripped:
-        return ()
-    if stripped.lstrip("+-").isdigit() and int(stripped) < 0:
         return ()
     uuid_to_name = _nvidia_smi_uuid_to_name(_ACCEL_TIMEOUT_S)
     selected: list[str] = []

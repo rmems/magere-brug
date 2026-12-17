@@ -60,7 +60,7 @@ def write_bytes_nofollow(path: Path, payload: bytes) -> None:
         raise CacheValidationError(
             f"cannot write {path}: {exc}",
             path=path,
-            reason="unsafe-symlink",
+            reason=_open_error_reason(exc, writing=True),
         ) from exc
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -98,7 +98,7 @@ def open_dir_nofollow(path: Path) -> int:
         raise CacheValidationError(
             f"cannot inspect cache entry directory {path}: {exc}",
             path=path,
-            reason=_dir_open_error_reason(exc),
+            reason=_open_error_reason(exc),
         ) from exc
     try:
         return os.open(path, dir_open_flags())
@@ -106,15 +106,15 @@ def open_dir_nofollow(path: Path) -> int:
         raise CacheValidationError(
             f"cannot open cache entry directory {path}: {exc}",
             path=path,
-            reason=_dir_open_error_reason(exc),
+            reason=_open_error_reason(exc),
         ) from exc
 
 
-def _dir_open_error_reason(exc: OSError) -> str:
+def _open_error_reason(exc: OSError, *, writing: bool = False) -> str:
     return {
         errno.ELOOP: "unsafe-symlink",
         errno.ENOTDIR: "not-a-directory",
-    }.get(exc.errno, "unreadable-entry")
+    }.get(exc.errno, "unwritable-entry" if writing else "unreadable-entry")
 
 
 def read_in_dir(dir_fd: int, name: str, entry: Path) -> bytes:
@@ -133,7 +133,7 @@ def read_in_dir(dir_fd: int, name: str, entry: Path) -> bytes:
         raise CacheValidationError(
             f"cannot read {entry / name}: {exc}",
             path=entry,
-            reason="unsafe-symlink",
+            reason=_open_error_reason(exc),
         ) from exc
     try:
         st = os.fstat(fd)
@@ -161,7 +161,7 @@ def write_in_dir(dir_fd: int, name: str, payload: bytes, entry: Path) -> None:
         raise CacheValidationError(
             f"cannot write {entry / name}: {exc}",
             path=entry,
-            reason="unsafe-symlink",
+            reason=_open_error_reason(exc, writing=True),
         ) from exc
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -243,7 +243,9 @@ def _require_schema(entry: Path, key: CacheKey, manifest: CacheManifest) -> None
 
 
 def _require_cache_key(entry: Path, key: CacheKey, manifest: CacheManifest) -> None:
-    if manifest.cache_key_digest != key.digest():
+    if key.hf_id and manifest.resolved_revision != key.revision:
+        raise CacheValidationError("cached revision differs from pin", path=entry, reason="revision-mismatch")
+    if manifest.cache_key_digest != key.digest() or manifest.cache_key != key.as_dict():
         raise CacheValidationError(
             f"cache key mismatch at {entry / MANIFEST_FILENAME}",
             path=entry,
@@ -283,7 +285,7 @@ def decode_records(
             records.append(
                 deserialize_record(raw, allow_empty_prompt=allow_empty_prompt)
             )
-        except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             raise CacheValidationError(
                 f"invalid record on line {line_number} in {entry / RECORDS_FILENAME}",
                 path=entry,

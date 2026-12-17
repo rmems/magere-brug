@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import random
+import secrets
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from benchmarks.datasets import DatasetSpec, JsonlDatasetLoader
-from benchmarks.fixture_presets import mock_performance
 from benchmarks.metrics import MetricsAccumulator, MetricsSummary
 from benchmarks.models import ModelSpec, build_model_adapter, default_quantization_registry
 from benchmarks.reporting import write_csv, write_json
@@ -320,7 +320,7 @@ def _smoke_payload(
 
 def _fallback_run_payload(manifest_path: Path, failure_reason: str) -> dict[str, Any]:
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    run_id = f"{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}.{int(time.time() % 1 * 1000):03d}Z-artifact-smoke-failed"
+    run_id = f"{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}.{int(time.time() % 1 * 1000):03d}Z-{secrets.token_hex(4)}-artifact-smoke-failed"
     row = {
         "run_id": run_id,
         "status": "failed",
@@ -377,10 +377,7 @@ def _evaluate_smoke(
     rng = random.Random(seed)  # nosec B311 - deterministic mock predictions.
     for record in records:
         accumulator.add(record, adapter.predict(record, rng))
-    # Mock-only timing: used to build the fixture summary, never reported.
-    preset = mock_performance(profile, adapter.execution_kind)
-    total_time = accumulator.token_count / preset.speed_tps if preset.speed_tps else 0.0
-    return accumulator.summary(total_time, preset.vram_gb)
+    return accumulator.summary(None, None)
 
 
 def run_artifact_smoke(

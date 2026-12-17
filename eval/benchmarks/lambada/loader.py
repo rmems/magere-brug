@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from benchmarks.dataset_jsonl import canonical_record
@@ -90,7 +91,7 @@ def calculate_perplexity(
     log_probabilities: list[float],
     token_counts: list[int],
 ) -> float:
-    """Calculate perplexity from token log-probs; validate counts before fallback."""
+    """Calculate perplexity from natural-log token probabilities."""
     if any(count < 0 for count in token_counts):
         raise ValueError("token counts must be non-negative")
     total_tokens = sum(token_counts)
@@ -103,4 +104,4 @@ def calculate_perplexity(
         return float("inf")
 
     avg_log_prob = sum(log_probabilities) / total_tokens
-    return float(2 ** (-avg_log_prob))
+    return math.exp(-avg_log_prob)

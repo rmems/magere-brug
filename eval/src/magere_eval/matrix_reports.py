@@ -159,6 +159,12 @@ def _ordered_row(row: dict[str, Any], columns: tuple[str, ...]) -> dict[str, Any
 
 def _render_markdown(report: MatrixReport) -> str:
     lines = _markdown_header(report)
+    if any(row.get("backend") == "mock" for row in report.cells):
+        lines.extend([
+            "> **Mock results.** Mock rows use simulated predictions and performance presets. "
+            "Family aggregates that include them are fixture results only.",
+            "",
+        ])
     lines.extend(_markdown_cell_table(report.cells))
     lines.extend(_markdown_family_table(report.by_family))
     return "\n".join(lines)
@@ -180,12 +186,14 @@ def _markdown_cell_table(cells: list[dict[str, Any]]) -> list[str]:
     lines = [
         "## Side-by-side cells",
         "",
-        "| model | family | quant | dataset | acc | rel_drop | compress | tput_gain | vram_save |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| model | family | backend | status | quant | dataset | acc | rel_drop | compress | tput_gain | vram_save |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     keys = (
         "model",
         "family",
+        "backend",
+        "status",
         "quantization",
         "dataset",
         "accuracy",
@@ -228,7 +236,7 @@ def _markdown_family_table(families: list[dict[str, Any]]) -> list[str]:
 
 def _markdown_row(row: dict[str, Any], keys: tuple[str, ...]) -> str:
     values: list[str] = []
-    identity = {"model", "family", "quantization", "dataset", "cell_count", "model_count"}
+    identity = {"model", "family", "backend", "status", "quantization", "dataset", "cell_count", "model_count"}
     for key in keys:
         value = row.get(key)
         if key in identity:

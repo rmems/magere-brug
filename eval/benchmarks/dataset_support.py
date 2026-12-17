@@ -327,6 +327,7 @@ def _load_hf_or_fallback(
     jsonl_path: Path | None,
     map_row: Callable[[dict[str, Any]], DatasetRecord | None],
 ) -> tuple[list[DatasetRecord], dict]:
+    cache_mode = _cache_mode(spec)
     hf_id, hf_subset, split, cache_dir = _hf_request(spec, entry)
     if not hf_id:
         return _fallback_jsonl(
@@ -336,7 +337,6 @@ def _load_hf_or_fallback(
             ValueError(f"hf dataset '{spec.name}' is missing hf_id"),
         )
     try:
-        cache_mode = _cache_mode(spec)
         return records_from_hf(
             MappedHfSpec(
                 name=spec.name,

@@ -268,6 +268,8 @@ def _run_identity(
 ) -> tuple[str, str | None, str | None, str | None]:
     summary = summary or {}
     manifest = manifest or {}
+    if summary.get("run_id") and manifest.get("run_id") and summary["run_id"] != manifest["run_id"]:
+        raise ValueError("summary and run manifest have different run IDs")
     experiment_id = _first_str(summary.get("run_id"), manifest.get("run_id")) or fallback
     return (
         experiment_id,

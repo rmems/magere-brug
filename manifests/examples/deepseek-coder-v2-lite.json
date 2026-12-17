@@ -22,7 +22,7 @@
   },
   "source_artifact": {
     "format": "gguf",
-    "path": "/models/deepseek/DeepSeek-Coder-V2-Lite-Instruct-q6_k_l.gguf",
+    "path": "models/deepseek/DeepSeek-Coder-V2-Lite-Instruct-q6_k_l.gguf",
     "source_url": "https://huggingface.co/deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct",
     "checksum": {
       "sha256": "def456789abc123def456789abc123def456789abc123def456789abc123def4"

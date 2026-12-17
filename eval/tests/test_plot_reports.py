@@ -14,6 +14,7 @@ from tests.plot_fixtures import CONFIG, FIXTURES, archive, fixture_records, repo
 def test_prepared_values_intervals_counts_and_source_hash_survive(tmp_path):
     source = FIXTURES / "plot_evidence.sample.json"
     written, payload = report(source, tmp_path)
+    assert written["config"].read_bytes() == CONFIG.read_bytes()
     assert (
         payload["sources"][0]["sha256"]
         == hashlib.sha256(source.read_bytes()).hexdigest()

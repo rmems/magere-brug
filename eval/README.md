@@ -40,11 +40,12 @@ keep the original manifest under the registration root or pass the original
 manifest directly.
 A generated artifact marked successful or partial needs a local file. If
 none of those files exists, the check fails even when the original source is
-available. Planned outputs allow a source check. Binary outputs receive a metadata
-check only because they have no mock profile.
+available. Planned outputs allow a source check. Binary outputs and formats
+without a matching mock profile receive metadata checks only.
 
-Smoke verifies metadata and availability. The mock adapter computes any
-reported perplexity. The evidence record marks hardware and inference
+Smoke verifies metadata and availability. For supported profiles the mock
+adapter computes perplexity from token log probabilities over each document.
+The CSV includes the execution kind and the provenance of that score. The evidence record marks hardware and inference
 measurements unavailable or unsupported.
 
 ## Run a matrix
@@ -62,7 +63,9 @@ uv run --frozen python scripts/run_matrix.py --config configs/matrix/corinth_can
 Use separate `--output-dir` paths for independent campaigns. For journal
 runs set the seed and selected datasets in the config. Both runners use
 config-relative dataset names and verify local contents on resume. Moving
-a checkout preserves matching results. If a saved run predates portable
+a checkout preserves matching results for local files. Hub and fallback
+inputs are reevaluated on resume because a branch can move or the selected
+source can change. A missing per-cell report also triggers reevaluation. If a saved run predates portable
 dataset identities, start in a new output directory. For classic runs, use `--fresh`
 when dataset contents change or saved progress predates fingerprinting.
 The larger JSON and TOML examples describe the same 21 mock cells across

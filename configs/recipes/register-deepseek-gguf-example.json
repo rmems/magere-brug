@@ -9,7 +9,7 @@
   "outputs": {
     "manifest_id": "deepseek-coder-v2-lite-instruct-v1",
     "register": true,
-    "registry_path": "artifacts/registry.json"
+    "registry_path": "registry.json"
   },
   "handoff": {
     "quantization_eval": {

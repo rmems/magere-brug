@@ -118,7 +118,7 @@ def _open_error_reason(exc: OSError, *, writing: bool = False) -> str:
 
 
 def read_in_dir(dir_fd: int, name: str, entry: Path) -> bytes:
-    flags = os.O_RDONLY
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     try:

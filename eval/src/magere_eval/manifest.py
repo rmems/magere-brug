@@ -242,11 +242,15 @@ def _source_base(path: Path, declared: Path | None, native: _NativeManifest) -> 
             raise ValueError("handoff lacks source_manifest for local artifacts; load the original manifest")
         return path.parent.parent / "manifests"
 
-    # Rust writes handoff/ and manifests/ as siblings under the registration root.
-    source = (path.parent / declared).resolve()
-    if not source.is_relative_to(path.parent.parent) or not source.is_file():
+    return _local_source_base(path.parent / declared, path.parent.parent)
+
+
+def _local_source_base(source: Path, root: Path) -> Path:
+    # Rust resolves artifacts beside the named manifest, even for a file symlink.
+    base = source.parent.resolve()
+    if not base.is_relative_to(root) or not source.resolve().is_relative_to(root) or not source.is_file():
         raise ValueError("handoff source_manifest must be a file inside the registration root")
-    return source.parent
+    return base
 
 
 def _emitted_manifest(path: Path, declared_path: Path) -> Path:

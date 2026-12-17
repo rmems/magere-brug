@@ -204,3 +204,32 @@ def test_failed_smoke_reports_do_not_collide_with_a_frozen_clock(tmp_path, monke
         run_artifact_smoke(tmp_path / "missing.json", tmp_path, ["json", "csv"])
     assert len(list((tmp_path / "json").glob("*.json"))) == 2
     assert len(list((tmp_path / "csv").glob("*.csv"))) == 2
+
+
+def test_smoke_uses_document_likelihoods(tmp_path, monkeypatch) -> None:
+    import math
+
+    import pytest
+
+    from benchmarks.models import MockModelAdapter
+
+    path = tmp_path / "model.json"
+    _write_json(path, {"model_name": "m", "source_artifact": {"format": "hf", "hf_repo_id": "o/m"}})
+    monkeypatch.setattr(MockModelAdapter, "token_logprobs", lambda self, text: (-1.0, -3.0))
+    result = run_artifact_smoke(path, tmp_path, ["json"])["result"]
+    assert result["perplexity"] == pytest.approx(math.exp(2))
+
+
+def test_no_mock_profile_is_metadata_only(tmp_path) -> None:
+    path = tmp_path / "model.json"
+    (tmp_path / "weights.gguf").write_bytes(b"fixture")
+    _write_json(path, {
+        "model_name": "m",
+        "source_artifact": {"format": "hf", "hf_repo_id": "o/m"},
+        "generated_artifacts": [{"format": "gguf", "quantization_method": "none",
+                                 "path": "weights.gguf", "status": "success"}],
+    })
+    payload = run_artifact_smoke(path, tmp_path, ["csv"])
+    assert payload["result"]["status"] == "success"
+    assert payload["result"]["perplexity"] is None
+    assert payload["evidence"]["execution_kind"] == "metadata_only"

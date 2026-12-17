@@ -81,6 +81,9 @@ def artifact_is_valid(status: CellStatus, output_dir: Path) -> bool:
         return False
     if status.fingerprint != status.identity.fingerprint():
         return False
+    # Only an explicit file can be revalidated without resolving a branch or a fallback.
+    if not status.identity.dataset.has_local_input or status.inputs_checksum is None:
+        return False
     if status.inputs_checksum != inputs_checksum(status.identity.dataset):
         return False
     path = cell_artifact_path(output_dir, status.identity.cell_id())
@@ -156,16 +159,18 @@ def execute_cell(
 
 def _dataset_for(
     identity: CellIdentity,
-    loaded: dict[DatasetSpec, LoadedDataset],
+    loaded: dict[DatasetSpec, tuple[LoadedDataset, str | None]],
     base_path: Path,
-) -> LoadedDataset:
+) -> tuple[LoadedDataset, str | None]:
     spec = identity.dataset
     cached = loaded.get(spec)
     if cached is not None:
         return cached
     try:
         resolved = resolve_dataset(spec, base_path)
-        loaded[spec] = default_dataset_registry().loader_for(resolved.source).load(resolved)
+        digest = inputs_checksum(resolved)
+        dataset = default_dataset_registry().loader_for(resolved.source).load(resolved)
+        loaded[spec] = dataset, digest
     except (FileNotFoundError, KeyError, ValueError) as exc:
         raise MatrixError(
             f"dataset {identity.dataset.name}/{identity.dataset.split} was not loaded"
@@ -271,9 +276,9 @@ def _succeed_cell(
     status: CellStatus,
     attempt: int,
     artifact: Path,
+    digest: str | None,
 ) -> None:
     checksum = _file_checksum(artifact)
-    digest = inputs_checksum(identity.dataset)
     ts = ctx.hooks.clock()
     ctx.journal.append(
         transition_record(
@@ -308,7 +313,7 @@ def _run_cell(
     ctx: SessionContext,
     identity: CellIdentity,
     status: CellStatus,
-    loaded: dict[DatasetSpec, LoadedDataset],
+    loaded: dict[DatasetSpec, tuple[LoadedDataset, str | None]],
 ) -> None:
     cell_id = identity.cell_id()
     attempt = status.attempt + 1
@@ -324,10 +329,13 @@ def _run_cell(
     try:
         if cell_id in ctx.hooks.fail_cell_ids or attempt == ctx.hooks.fail_on_attempt.get(cell_id):
             raise RuntimeError("injected cell failure")
-        payload = execute_cell(identity, _dataset_for(identity, loaded, ctx.config_dir))
+        dataset, digest = _dataset_for(identity, loaded, ctx.config_dir)
+        payload = execute_cell(identity, dataset)
+        if identity.dataset.has_local_input and inputs_checksum(identity.dataset) != digest:
+            raise MatrixError("dataset changed during evaluation")
         _atomic_write_json(artifact, payload)
         ctx.hooks.on_commit(CommitPoint.RESULT_COMMIT, cell_id)
-        _succeed_cell(ctx, identity, status, attempt, artifact)
+        _succeed_cell(ctx, identity, status, attempt, artifact, digest)
     except SimulatedInterrupt:
         raise
     except Exception as exc:
@@ -338,7 +346,7 @@ def _process_cell(
     ctx: SessionContext,
     identity: CellIdentity,
     status: CellStatus,
-    loaded: dict[DatasetSpec, LoadedDataset],
+    loaded: dict[DatasetSpec, tuple[LoadedDataset, str | None]],
 ) -> None:
     action = decide_action(status, ctx.policy, ctx.matrix_dir)
     if action is Action.KEEP:
@@ -360,7 +368,7 @@ def execute_session(
 ) -> tuple[dict[str, CellStatus], dict[str, Any]]:
     _ensure_journal_header(ctx, replay_records)
     statuses = statuses_from_records(ctx.definition, replay_records)
-    loaded: dict[DatasetSpec, LoadedDataset] = {}
+    loaded: dict[DatasetSpec, tuple[LoadedDataset, str | None]] = {}
     _journal_pending_cells(ctx, statuses, replay_records)
     for identity in ctx.definition.cells:
         _process_cell(ctx, identity, statuses[identity.cell_id()], loaded)

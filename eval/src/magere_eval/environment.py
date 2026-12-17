@@ -484,6 +484,8 @@ def _cpu_safe_versions(
 
 def _probe_lock(repo_root: Path | None) -> tuple[str | None, bytes | None]:
     base = repo_root if repo_root is not None else Path.cwd()
+    if (base / "eval" / "uv.lock").is_file():
+        base = base / "eval"
     for name in _LOCK_FILENAMES:
         path = base / name
         if path.is_file():

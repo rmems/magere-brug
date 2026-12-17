@@ -529,3 +529,14 @@ def test_default_run_id_is_accepted_as_a_report_run_id(tmp_path: Path) -> None:
     )
     assert written["json"] == tmp_path / "json" / f"{run_id}.compare.json"
     assert written["json"].is_file()
+
+
+def test_same_source_label_does_not_merge_different_inputs(tmp_path):
+    paths = []
+    for arm in ("expert_only", "fp16_control"):
+        path = tmp_path / f"{arm}.json"
+        row = {"arm": arm, "block_index": 0, "source_path": "metrics.json", "route_top1_agreement": 1}
+        path.write_text(json.dumps({"results": [row]}))
+        paths.append(path)
+    with pytest.raises(CompareError, match="insufficient comparison context"):
+        build_comparison(load_experiment_rows(paths))

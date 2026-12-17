@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -115,3 +116,81 @@ def test_non_mock_score_has_no_synthetic_timings_or_vram(monkeypatch) -> None:
     metrics = execute_cell(identity, dataset)["metrics"]
     assert metrics["accuracy"] == 1.0
     assert metrics["throughput"] is metrics["latency_ms"] is metrics["vram_gb"] is None
+
+
+def test_classic_json_without_version_preserves_filters(tmp_path) -> None:
+    path = mini_config(tmp_path, extra={"select": {"models": ["zaya-1"]}})
+    config = json.loads(path.read_bytes())
+    del config["matrix_version"], config["baseline_quantization"]
+    path.write_text(json.dumps(config), encoding="utf-8")
+    out = tmp_path / "reports"
+    assert main(["--config", str(path), "--output-dir", str(out), "--run-id", "selected"]) == 0
+    rows = json.loads((out / "json" / "selected.matrix.json").read_bytes())["cells"]
+    assert {row["model"] for row in rows} == {"zaya-1"}
+
+
+def test_different_revisions_never_share_a_baseline(tmp_path) -> None:
+    models = [
+        {"name": "m", "revision": "r1", "family": "f", "quantization": ["fp16"]},
+        {"name": "m", "revision": "r2", "family": "f", "quantization": ["awq"]},
+    ]
+    with pytest.warns(UserWarning, match="no fp16 baseline"):
+        matrix = load_experiment_matrix(mini_config(tmp_path, models=models))
+    report = make_runner(matrix, tmp_path, executor=RecordingExecutor()).run()
+    treatment = next(row for row in report.cells if row["quantization"] == "awq")
+    assert treatment["relative_accuracy_drop"] is None
+    assert treatment["compression_ratio"] is None
+
+
+def test_resume_requires_requested_reports_and_a_safe_run_id(tmp_path) -> None:
+    matrix = load_experiment_matrix(mini_config(tmp_path, quantization=["fp16"]))
+    out = tmp_path / "reports"
+    with pytest.raises(ValueError, match="run id"):
+        make_runner(matrix, out, run_id="../unsafe").run()
+    assert not out.exists()
+    make_runner(matrix, out, formats=["json"]).run()
+    make_runner(matrix, out, formats=["csv"]).run()
+    assert len(list((out / "cells").glob("*/csv/*.csv"))) == len(matrix.cells)
+
+
+def test_journal_rejects_changed_bytes_during_scoring(tmp_path, monkeypatch) -> None:
+    from benchmarks.matrix_runner import run_matrix
+    from tests.journal_fixtures import write_matrix_config
+
+    config = write_matrix_config(tmp_path)
+
+    def edit_input(identity, dataset):
+        Path(identity.dataset.path).write_bytes(b"changed")
+        return execute_cell(identity, dataset)
+
+    monkeypatch.setattr("benchmarks.matrix_session.execute_cell", edit_input)
+    result = run_matrix(config, tmp_path / "reports")
+    assert result.aggregate["counts"]["failed"] == 2
+    assert result.aggregate["counts"]["succeeded"] == 0
+
+
+def test_hub_results_are_rechecked_on_resume(tmp_path, monkeypatch) -> None:
+    from benchmarks.matrix_runner import run_matrix
+    from tests.journal_fixtures import write_matrix_config
+
+    calls = []
+
+    def load(self, spec):
+        calls.append(spec.name)
+        return LoadedDataset(spec, [DatasetRecord("q", "a")], {"fallback": len(calls) == 1})
+
+    monkeypatch.setattr("benchmarks.datasets.HuggingFaceDatasetLoader.load", load)
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    raw = json.loads(config.read_bytes())
+    raw["datasets"] = [{"name": "toy", "source": "hf", "hf_id": "owner/toy"}]
+    config.write_text(json.dumps(raw))
+    for _ in range(2):
+        result = run_matrix(config, tmp_path / "reports")
+        assert result.aggregate["counts"]["succeeded"] == 1
+    assert calls == ["toy", "toy"]
+
+
+def test_journal_minimum_sample_count_changes_identity() -> None:
+    spec = DatasetSpec("toy", path="sample.jsonl", min_samples=1)
+    cell = CellIdentity(ModelSpec("mock", "m"), "fp16", spec, 42, "v1")
+    assert cell.fingerprint() != replace(cell, dataset=replace(spec, min_samples=5)).fingerprint()

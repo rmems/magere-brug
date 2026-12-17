@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -20,7 +21,6 @@ from benchmarks.dataset_hf_pin import (
 from benchmarks.dataset_jsonl import (
     apply_max_samples,
     require_canonical_record,
-    records_from_jsonl,
     row_as_dict,
 )
 from benchmarks.dataset_types import DatasetRecord, DatasetSpec, TaskKind
@@ -86,7 +86,12 @@ def normalized_cache_path(spec: MappedHfSpec) -> Path:
 def _normalized_path_for(spec: MappedHfSpec, schema: str) -> Path:
     digest = cache_key_digest(spec, schema)
     cache_dir = _require_cache_dir(spec)
-    return cache_dir / "normalized" / spec.name / spec.split / f"{digest}.jsonl"
+    if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", value) for value in (spec.name, spec.split)):
+        raise ValueError("invalid mapped cache name or split")
+    directory = cache_dir / "normalized" / spec.name / spec.split
+    if not directory.resolve().is_relative_to(cache_dir.resolve()):
+        raise ValueError("mapped cache directory escapes its root")
+    return directory / f"{digest}.jsonl"
 
 
 def cache_sidecar_path(jsonl_path: Path) -> Path:
@@ -226,7 +231,7 @@ def _read_sidecar(path: Path) -> dict[str, Any] | None:
 
 def _load_sidecar(jsonl_path: Path) -> dict[str, Any] | None:
     sidecar_path = cache_sidecar_path(jsonl_path)
-    if not jsonl_path.exists() or not sidecar_path.exists():
+    if not sidecar_path.is_file() or sidecar_path.is_symlink():
         return None
     return _read_sidecar(sidecar_path)
 
@@ -238,27 +243,48 @@ def _read_matching_cache(jsonl_path: Path, spec: MappedHfSpec) -> CachedRows | N
         return None
 
 
+def _generation_path(path: Path, sidecar: dict[str, Any]) -> Path:
+    if not sidecar.get("content_addressed"):
+        return path  # Pre-existing cache pair.
+    digest = sidecar.get("content_sha256")
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+        raise ValueError("invalid mapped cache digest")
+    return path.with_suffix(f".{digest}.jsonl")
+
+
+def _matches_pin(sidecar: dict[str, Any], spec: MappedHfSpec) -> bool:
+    revision = sidecar.get("resolved_revision")
+    if not isinstance(revision, str) or not is_commit_sha(revision):
+        return False
+    return not is_commit_sha(spec.revision) or revision == spec.revision
+
+
 def _pair_if_valid(jsonl_path: Path, spec: MappedHfSpec) -> CachedRows | None:
     sidecar = _load_sidecar(jsonl_path)
     if sidecar is None:
         return None
-    records = records_from_jsonl(jsonl_path, require_canonical_record, None)
-    for index, record in enumerate(records):
+    if not _matches_pin(sidecar, spec):
+        return None
+    path = _generation_path(jsonl_path, sidecar)
+    if path.is_symlink() or not path.is_file():
+        return None
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sidecar.get("content_sha256"):
+        return None
+    records = _validated_rows(data, spec)
+    return (records, sidecar) if _sidecar_matches(sidecar, spec, len(records)) else None
+
+
+def _validated_rows(data: bytes, spec: MappedHfSpec) -> list[DatasetRecord]:
+    records = []
+    for index, line in enumerate(data.splitlines()):
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("invalid cached row")
+        record = require_canonical_record(row)
         validate_record(record, spec.task, f"{spec.name} cached record {index}")
-    if _rows_match(jsonl_path, spec, sidecar, records):
-        return records, sidecar
-    return None
-
-
-def _rows_match(
-    jsonl_path: Path,
-    spec: MappedHfSpec,
-    sidecar: dict[str, Any],
-    records: list[DatasetRecord],
-) -> bool:
-    if not _sidecar_matches(sidecar, spec, len(records)):
-        return False
-    return sidecar.get("content_sha256") == jsonl_content_digest(jsonl_path)
+        records.append(record)
+    return records
 
 
 def _require_cache_dir(spec: MappedHfSpec) -> Path:
@@ -302,7 +328,7 @@ def _hit_metadata(
     if not isinstance(resolved, str):
         resolved = None
     metadata = _hub_metadata(spec, "hf_cache", resolved)
-    metadata["path"] = str(path)
+    metadata["path"] = str(_generation_path(path, sidecar))
     stored_uri = sidecar.get("source_uri")
     if isinstance(stored_uri, str) and stored_uri:
         metadata["source_uri"] = stored_uri
@@ -364,7 +390,9 @@ def _require_hf_loader() -> Callable[..., Any]:
 
 def _load_hf_rows(spec: MappedHfSpec, revision: str | None) -> Iterable[Any]:
     loader = _require_hf_loader()
-    hf_cache = _require_cache_dir(spec) / "hf"
+    if not is_commit_sha(revision):
+        raise ValueError("prepared Hub rows require a pinned commit")
+    hf_cache = _require_cache_dir(spec) / "hf" / revision
     hf_cache.mkdir(parents=True, exist_ok=True)
     kwargs: dict[str, Any] = {"split": spec.split, "cache_dir": str(hf_cache)}
     if revision is not None:
@@ -413,16 +441,21 @@ def _persist_mapped_cache(
     path: Path,
     records: list[DatasetRecord],
     spec: MappedHfSpec,
-    resolved_revision: str | None,
-) -> None:
+    resolved_revision: str,
+) -> Path:
+    # Publish the pointer last. Concurrent readers keep their immutable rows.
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = _temporary_jsonl(path.parent)
     temporary_sidecar = cache_sidecar_path(temporary_path)
     try:
         write_normalized_jsonl(temporary_path, records)
-        write_cache_sidecar(temporary_path, spec, len(records), resolved_revision)
-        os.replace(temporary_path, path)
+        payload = _sidecar_payload(temporary_path, spec, len(records), resolved_revision)
+        payload["content_addressed"] = True
+        generation = _generation_path(path, payload)
+        temporary_sidecar.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        os.replace(temporary_path, generation)
         os.replace(temporary_sidecar, cache_sidecar_path(path))
+        return generation
     finally:
         temporary_path.unlink(missing_ok=True)
         temporary_sidecar.unlink(missing_ok=True)
@@ -479,10 +512,12 @@ def _fetch_mapped_from_hf(
         if hit is not None:
             return hit
     revision = remote if remote is not None else spec.revision
+    if not is_commit_sha(revision):
+        raise RuntimeError(f"cannot resolve dataset commit for {spec.hf_id}")
     mapped, skipped = _map_hf_split(spec, map_row, revision)
     winner = None if refresh else _same_commit_winner(path, spec, revision)
     if winner is not None:
         return winner
-    _persist_mapped_cache(path, mapped, spec, _stored_revision(revision))
+    path = _persist_mapped_cache(path, mapped, spec, revision)
     records = apply_max_samples(mapped, spec.max_samples)
     return records, _fetch_metadata(path, spec, revision, skipped)

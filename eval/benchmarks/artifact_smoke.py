@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import hashlib
-import random
+import os
 import secrets
+import stat
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from benchmarks.datasets import DatasetSpec, JsonlDatasetLoader
 from benchmarks.metrics import MetricsAccumulator, MetricsSummary
-from benchmarks.models import ModelSpec, build_model_adapter, default_quantization_registry
+from benchmarks.models import ModelSpec, QuantizationProfile, build_model_adapter, default_quantization_registry
 from benchmarks.reporting import write_csv, write_json
+from benchmarks.wikitext.scoring import language_model_prediction
 from benchmarks.runner import RunMetadata, build_metadata
 from magere_eval.evidence import (
     Budget,
@@ -191,15 +193,29 @@ def _file_sha256(path: str | None, max_bytes: int | None = None) -> str | None:
     if not path:
         return None
     limit = SMOKE_HASH_MAX_BYTES if max_bytes is None else max_bytes
-    digest = hashlib.sha256()
     try:
-        file_path = Path(path)
-        if file_path.stat().st_size > limit:
+        if not Path(path).is_file():
             return None
-        with file_path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb", buffering=0) as handle:
+            return _hash_regular_file(handle, limit)
     except OSError:
+        return None
+
+
+def _hash_regular_file(handle: BinaryIO, limit: int) -> str | None:
+    info = os.fstat(handle.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        return None
+    digest = hashlib.sha256()
+    remaining = info.st_size
+    while remaining:
+        chunk = handle.read(min(remaining, 1 << 20))
+        if not chunk:
+            return None
+        digest.update(chunk)
+        remaining -= len(chunk)
+    if os.fstat(handle.fileno()).st_size != info.st_size:
         return None
     return digest.hexdigest()
 
@@ -369,21 +385,26 @@ def _write_reports(output_dir: Path, formats: list[str], payload: dict[str, Any]
         write_csv(output_dir / "csv" / f"{run_id}.artifact-smoke.csv", [row])
 
 
+def _mock_profile(selection: ArtifactSelection) -> QuantizationProfile | None:
+    registry = default_quantization_registry()
+    name = selection.quantization_name
+    if selection.generated_format == "binary" or name not in registry.supported_names():
+        return None
+    profile = registry.get(name)
+    return profile if profile.supported else None
+
+
 def _evaluate_smoke(
-    manifest: ModelManifest, selection: ArtifactSelection, records: list[Any], seed: int
+    manifest: ModelManifest, profile: QuantizationProfile, records: list[Any]
 ) -> MetricsSummary:
-    """Summarize predictions from the mock adapter."""
-    profile = default_quantization_registry().get(selection.quantization_name or "fp16")
-    if not profile.supported:
-        raise ValueError(f"Unsupported quantization profile: {selection.quantization_name}")
+    """Compute token perplexity over the smoke documents using the mock adapter."""
     adapter = build_model_adapter(
         ModelSpec(backend="mock", name=manifest.model_name, revision=manifest.source_artifact.hf_revision),
         profile,
     )
     accumulator = MetricsAccumulator()
-    rng = random.Random(seed)  # nosec B311 - deterministic mock predictions.
     for record in records:
-        accumulator.add(record, adapter.predict(record, rng))
+        accumulator.add(record, language_model_prediction(adapter, record), language_modeling=True)
     return accumulator.summary(None, None)
 
 
@@ -407,15 +428,14 @@ def run_artifact_smoke(
     facts = _SmokeFacts(metadata.run_id, seed, failure_reason=selection.failure_reason)
     dataset_name = None
     sample_count = 0
-    # Binary artifacts have no mock profile. Check availability and record
-    # their identity without assigning an unrelated profile or a score.
-    if selection.status == "success" and selection.generated_format != "binary":
+    profile = _mock_profile(selection) if selection.status == "success" else None
+    if profile is not None:
         try:
             dataset, dataset_name = _resolve_dataset_path(manifest_path, dataset_path)
             _, records = _load_smoke_dataset(dataset, max_samples, dataset_name)
             if not records:
                 raise ValueError(f"No records loaded from dataset: {dataset}")
-            metrics = _evaluate_smoke(manifest, selection, records, seed)
+            metrics = _evaluate_smoke(manifest, profile, records)
             sample_count = len(records)
             facts = replace(
                 facts, perplexity=metrics.perplexity, max_samples=max_samples,

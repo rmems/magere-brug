@@ -68,15 +68,15 @@ cannot request calibration or disable registration.
 
 Start with [the GGUF recipe](../configs/recipes/register-gguf-example.json).
 The first two commands work with the example paths. For the last two,
-point the recipe at a manifest for an existing local GGUF file under the
-manifest directory. Use a relative artifact path for evaluation. A
+place the GGUF at the path listed in the manifest, relative to
+`manifests/examples/`. Use a relative artifact path for evaluation. A
 safetensors source also requires an existing file at apply time.
 
 ```bash
 recipe=configs/recipes/register-gguf-example.json
 target/debug/magere recipe validate "$recipe"
 target/debug/magere recipe inspect "$recipe"
-target/debug/magere recipe apply "$recipe" --registry registry.json
+target/debug/magere recipe apply "$recipe"
 bash eval/scripts/run_smoke_benchmark.sh handoff/olmoe-1b-7b-instruct-v1.json
 ```
 

@@ -12,6 +12,7 @@ from typing import Any, Protocol, assert_never
 from benchmarks.jsonio import ensure_dir, write_json
 from benchmarks.runner import run_benchmarks_from_config
 from magere_eval import matrix_reports
+from magere_eval.report_id import validate_run_id
 from magere_eval.matrix import (
     PROGRESS_FILENAME,
     PROGRESS_VERSION,
@@ -21,6 +22,7 @@ from magere_eval.matrix import (
     ExperimentMatrix,
     MatrixCell,
     MatrixError,
+    baseline_key,
     comparison_metrics,
     dataset_payload,
     family_aggregates,
@@ -126,7 +128,10 @@ class MatrixRunner:
         self.formats = validate_formats(settings.formats or ["json", "csv", "markdown"])
         self.resume = settings.resume
         self.fail_fast = settings.fail_fast
-        self.run_id = settings.run_id or default_matrix_run_id()
+        self.run_id = (
+            default_matrix_run_id() if settings.run_id is None
+            else validate_run_id(settings.run_id, MatrixError)
+        )
         self.seed = matrix.seed if settings.seed is None else settings.seed
         base = matrix.config_path.parent if matrix.config_path is not None else Path(".")
         self.executor = executor or BenchmarkCellExecutor(base)
@@ -164,6 +169,20 @@ class MatrixRunner:
         write_matrix_reports(report, self.output_dir, self.formats)
         return report
 
+    def _can_reuse(self, outcome: CellOutcome) -> bool:
+        if not outcome.cell.dataset.has_local_input:
+            return False
+        if not isinstance(self.executor, BenchmarkCellExecutor):
+            return True
+        if not outcome.run_id:
+            return False
+        run_id = validate_run_id(outcome.run_id, MatrixError)
+        folder = self.output_dir / "cells" / outcome.cell.cell_id
+        return all((folder / fmt / f"{run_id}.{fmt}").is_file() for fmt in self._cell_formats())
+
+    def _cell_formats(self) -> list[str]:
+        return [fmt for fmt in self.formats if fmt != "markdown"] or ["json"]
+
     def _run_or_resume(
         self,
         cell: MatrixCell,
@@ -176,7 +195,9 @@ class MatrixRunner:
             if stored is None:
                 raise MatrixError(f"missing stored progress for cell {cell.cell_id}")
             validate_cell_progress(cell, stored)
-            return outcome_from_progress(cell, stored)
+            outcome = outcome_from_progress(cell, stored)
+            if self._can_reuse(outcome):
+                return outcome
 
         stored_cells[cell.cell_id] = outcome_to_progress(
             CellOutcome(
@@ -195,7 +216,7 @@ class MatrixRunner:
 
         cell_dir = self.output_dir / "cells" / cell.cell_id
         # Individual cell reports stay JSON/CSV; markdown is matrix-level only.
-        cell_formats = [fmt for fmt in self.formats if fmt != "markdown"] or ["json"]
+        cell_formats = self._cell_formats()
         try:
             return self.executor.run_cell(
                 cell,
@@ -253,8 +274,10 @@ class MatrixRunner:
                 and _stored_status(stored) is CellStatus.COMPLETED
             ):
                 validate_cell_progress(cell, stored)
-                outcomes.append(outcome_from_progress(cell, stored))
-                continue
+                outcome = outcome_from_progress(cell, stored)
+                if self._can_reuse(outcome):
+                    outcomes.append(outcome)
+                    continue
             skipped = CellOutcome.skipped(cell)
             outcomes.append(skipped)
             stored_cells[cell.cell_id] = outcome_to_progress(skipped)
@@ -312,7 +335,7 @@ def build_matrix_report(
                 skipped += 1
             case _:
                 assert_never(outcome.status)
-        baseline = baselines.get((outcome.cell.model.name, outcome.cell.dataset.name))
+        baseline = baselines.get(baseline_key(outcome.cell))
         compared = comparison_metrics(outcome, baseline)
         rows.append(_cell_row(outcome, compared))
 

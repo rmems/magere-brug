@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -14,7 +15,7 @@ from pydantic import Field, ValidationError, model_validator
 from benchmarks.reporting import write_csv
 from magere_eval.jsonio import ensure_dir, write_json
 from magere_eval.markdown import markdown_text as _cell
-from magere_eval.report_evidence import RenderingModel, load_report_evidence, read_json
+from magere_eval.report_evidence import RenderingModel, load_report_evidence
 
 
 #: Schema identifier written before the combine-for-AI -> peira rename. It is
@@ -219,13 +220,13 @@ def generate_reports(
     return _write_summaries(output.directory, payload, raw_config, rows)
 
 
-def _load_plot_config(config_path: Path) -> tuple[PlotConfig, str, dict[str, Any]]:
-    raw_config, config_hash = read_json(Path(config_path))
+def _load_plot_config(config_path: Path) -> tuple[PlotConfig, str, bytes]:
     try:
-        config = PlotConfig.model_validate(raw_config)
-    except ValidationError as exc:
+        data = Path(config_path).read_bytes()
+        config = PlotConfig.model_validate_json(data)
+    except (OSError, ValidationError) as exc:
         raise ValueError(f"invalid plot config {config_path}: {exc}") from exc
-    return config, config_hash, raw_config
+    return config, hashlib.sha256(data).hexdigest(), data
 
 
 def _require_plots_extra(plots: bool) -> None:
@@ -354,7 +355,7 @@ def _csv_row(
 def _write_summaries(
     output_dir: Path,
     payload: dict[str, Any],
-    raw_config: dict[str, Any],
+    raw_config: bytes,
     rows: list[dict[str, Any]],
 ) -> dict[str, Path]:
     written = {
@@ -363,7 +364,7 @@ def _write_summaries(
         "config": output_dir / "json" / "plot-config.json",
     }
     write_json(written["json"], payload)
-    write_json(written["config"], raw_config)
+    written["config"].write_bytes(raw_config)
     _write_csv(output_dir, written, rows)
     ensure_dir(written["markdown"].parent)
     written["markdown"].write_text(_markdown(payload), encoding="utf-8")

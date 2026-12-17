@@ -22,7 +22,7 @@
   },
   "source_artifact": {
     "format": "gguf",
-    "path": "/models/olmoe/OLMoE-1B-7B-0125-Instruct-F16.gguf",
+    "path": "models/olmoe/OLMoE-1B-7B-0125-Instruct-F16.gguf",
     "source_url": "https://huggingface.co/allenai/OLMoE-1B-7B-0125-Instruct",
     "checksum": {
       "sha256": "abc123def456789abc123def456789abc123def456789abc123def456789abc1"

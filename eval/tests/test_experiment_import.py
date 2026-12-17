@@ -303,3 +303,16 @@ def test_cli_main(tmp_path: Path) -> None:
     assert rc == 0
     assert (out / "json" / "cli-test.experiment-import.json").is_file()
     assert (out / "csv" / "cli-test.experiment-import.csv").is_file()
+
+
+def test_topk_requires_k_two_and_booleans_are_not_metrics(tmp_path: Path) -> None:
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    raw["chain"]["top_k"] = 4
+    metrics = raw["chain"]["per_block"][0]["expert_only"]
+    metrics.pop("router_top2_set_agreement", None)
+    metrics.update(router_topk_set_agreement=0.8, router_top1_agreement=True)
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(raw))
+    row = next(r for r in import_experiment(path).rows if r.block_index == 0 and r.arm == "expert_only")
+    assert row.route_top1_agreement is None
+    assert row.route_top2_agreement is None

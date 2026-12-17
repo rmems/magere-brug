@@ -134,3 +134,61 @@ def test_malformed_jsonl_identifies_the_row(tmp_path: Path, bad: str) -> None:
 
 def test_lambada_uses_natural_log_probabilities() -> None:
     assert calculate_perplexity([-0.5, -1.5], [2]) == pytest.approx(math.e)
+
+
+def test_hub_prepared_cache_is_isolated_by_pin(tmp_path, monkeypatch) -> None:
+    calls = []
+
+    def load(*args, **kwargs):
+        calls.append(Path(kwargs["cache_dir"]))
+        return []
+
+    monkeypatch.setattr(dataset_mapped_cache, "hf_load_dataset", load)
+    monkeypatch.setattr(dataset_cache_hf, "hf_load_dataset", load)
+    spec = MappedHfSpec("toy", "owner/toy", None, "validation", cache_dir=tmp_path)
+    for pin in ("a" * 40, "b" * 40):
+        dataset_mapped_cache._load_hf_rows(spec, pin)
+        dataset_cache_hf.load_hf_split("owner/toy", None, "validation", pin, tmp_path)
+    assert calls == [tmp_path / "hf" / (letter * 40) for letter in "aabb"]
+
+
+def test_no_publication_without_a_commit_or_safe_cache_path(tmp_path, monkeypatch) -> None:
+    spec = MappedHfSpec("toy", "owner/toy", None, "test", cache_dir=tmp_path)
+    monkeypatch.setattr(dataset_mapped_cache, "_remote_commit", lambda _: None)
+    monkeypatch.setattr(dataset_mapped_cache, "hf_load_dataset", _offline)
+    with pytest.raises(RuntimeError, match="resolve dataset commit"):
+        records_from_hf(spec, _offline)
+    with pytest.raises(ValueError, match="name or split"):
+        records_from_hf(replace(spec, split="../../../escape"), _offline)
+    assert not list(tmp_path.iterdir())
+
+
+def test_interrupted_mapped_refresh_keeps_the_previous_generation(tmp_path, monkeypatch) -> None:
+    cache = dataset_mapped_cache
+    spec = MappedHfSpec("toy", "owner/toy", None, "test", cache_dir=tmp_path, revision="a" * 40)
+    path = cache.normalized_cache_path(spec)
+    cache._persist_mapped_cache(path, [DatasetRecord("first", "answer")], spec, spec.revision)
+    replace_file = cache.os.replace
+
+    def interrupt(source, dest):
+        if dest == cache.cache_sidecar_path(path):
+            raise OSError("interrupted")
+        replace_file(source, dest)
+
+    monkeypatch.setattr(cache.os, "replace", interrupt)
+    with pytest.raises(OSError, match="interrupted"):
+        cache._persist_mapped_cache(path, [DatasetRecord("second", "answer")], spec, spec.revision)
+    records, metadata = records_from_hf(spec, _offline, allow_fetch=False)
+    assert records[0].prompt == "first"
+    assert Path(metadata["path"]).is_file()
+
+
+def test_mapped_license_override_survives_offline_reuse(tmp_path, monkeypatch) -> None:
+    spec = DatasetSpec("toy", hf_id="owner/toy", cache_dir=str(tmp_path),
+                       revision="d" * 40, upstream_license="test-license")
+    monkeypatch.setattr(dataset_mapped_cache, "_load_hf_rows", lambda *_: [{"prompt": "example"}])
+    for mode in ("online", "offline"):
+        _, metadata = _load_hf_or_fallback(
+            replace(spec, cache_mode=mode), None, None, lambda row: DatasetRecord(row["prompt"], "a")
+        )
+        assert metadata["dataset_upstream_license"] == "test-license"

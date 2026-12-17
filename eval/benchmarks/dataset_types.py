@@ -43,6 +43,11 @@ class DatasetSpec:
     upstream_license: str | None = None
     config_relative_path: str | None = None
 
+    @property
+    def has_local_input(self) -> bool:
+        """An explicit local input cannot switch between Hub rows and a fixture."""
+        return bool(self.path) and self.source != "hf"
+
     def for_matrix(self, config_dir: Path) -> DatasetSpec:
         """Use the local file for I/O and its config-relative name for resume."""
         if not self.path:

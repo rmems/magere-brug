@@ -8,6 +8,7 @@ independent provenance intact. Writers reuse ``write_json`` / ``write_csv``.
 from __future__ import annotations
 
 import csv
+import html
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -21,6 +22,7 @@ from magere_eval.evidence import (
     parse_evidence,
 )
 from magere_eval.jsonio import write_json
+from magere_eval.markdown import markdown_text
 
 _RECORD_COLUMNS = (
     "record_ordinal",
@@ -243,12 +245,8 @@ def _unguard(value: str | None) -> str:
 
 
 def _md_escape(text: str) -> str:
-    return (
-        text.replace("\\", "\\\\")
-        .replace("|", "\\|")
-        .replace("\r", "\\r")
-        .replace("\n", "\\n")
-    )
+    text = text.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
+    return markdown_text(text).replace("*", "&#42;").replace("~", "&#126;").replace("_", "&#95;")
 
 
 def _md_split(line: str) -> list[str]:
@@ -264,7 +262,7 @@ def _md_split(line: str) -> list[str]:
             buf = []
         else:
             buf.append(ch)
-    return [c[1:-1] if len(c) >= 2 else c for c in cells]
+    return [html.unescape(c[1:-1]) if len(c) >= 2 else c for c in cells]
 
 
 def render_evidence_markdown(records: Sequence[EvidenceRecord]) -> str:

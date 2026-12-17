@@ -64,6 +64,7 @@ class ImportedExperimentRow:
     label: str | None
     seconds: float | None
     pack_basename: str | None
+    status: str | None = None
     accuracy: float | None = None
     perplexity: float | None = None
     throughput: float | None = None
@@ -99,6 +100,18 @@ class ExperimentImportResult:
     provenance: dict[str, Any] = field(default_factory=dict)
     decision: dict[str, Any] | None = None
 
+    def _route_metadata(self) -> dict[str, Any]:
+        if self.kind is not ExperimentKind.ROUTE_PRESERVATION:
+            return {}
+        extra = self.rows[0].extra
+        return {
+            "certification": extra.get("certification"),
+            "summary": [
+                {"name": name, "status": status}
+                for name, status in extra["summary_status"].items()
+            ],
+        }
+
     def to_payload(self, *, run_id: str | None = None) -> dict[str, Any]:
         rid = _default_run_id() if run_id is None else validate_run_id(run_id, ExperimentImportError)
         return {
@@ -110,6 +123,7 @@ class ExperimentImportResult:
                 "schema": self.schema,
                 "experiment_kind": self.kind.value,
             },
+            **self._route_metadata(),
             "provenance": self.provenance,
             "decision": self.decision,
             "benchmark_linkage": {
@@ -132,7 +146,7 @@ def _default_run_id() -> str:
 
 
 def _as_float(value: Any) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         return float(value)
@@ -142,7 +156,7 @@ def _as_float(value: Any) -> float | None:
 
 
 def _as_int(value: Any) -> int | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         return int(value)
@@ -294,12 +308,11 @@ def _pack_for_block(chain: dict[str, Any], block: int) -> dict[str, Any] | None:
     return None
 
 
-def _first_present_float(metrics: dict[str, Any], *keys: str) -> float | None:
-    """Return the first present key's float value (preserves explicit 0.0)."""
-    for key in keys:
-        if key in metrics and metrics[key] is not None:
-            return _as_float(metrics[key])
-    return None
+def _top2_agreement(metrics: dict[str, Any], top_k: int | None) -> float | None:
+    value = metrics.get("router_top2_set_agreement")
+    if value is None and top_k == 2:
+        value = metrics.get("router_topk_set_agreement")
+    return _as_float(value)
 
 
 @dataclass(frozen=True)
@@ -318,6 +331,7 @@ class _ImportCtx:
     seed: int | None
     decision: dict[str, Any] | None
     provenance: dict[str, Any]
+    top_k: int | None
 
 
 def _pack_fields(pack: dict[str, Any] | None) -> _PackFields:
@@ -343,6 +357,9 @@ def _row_from_arm_metrics(
     metrics: dict[str, Any],
 ) -> ImportedExperimentRow:
     label = metrics.get("label")
+    status = metrics.get("status")
+    if status not in (None, "ok"):
+        metrics = {}
     arm_pack = (
         _PackFields(None, None, None, None)
         if is_fp_control(arm, label)
@@ -354,11 +371,10 @@ def _row_from_arm_metrics(
         source_path=ctx.source_path,
         model_family=ctx.model_family,
         arm=arm,
+        status=status,
         block_index=block,
         route_top1_agreement=_as_float(metrics.get("router_top1_agreement")),
-        route_top2_agreement=_first_present_float(
-            metrics, "router_top2_set_agreement", "router_topk_set_agreement"
-        ),
+        route_top2_agreement=_top2_agreement(metrics, ctx.top_k),
         block_output_cosine=_as_float(metrics.get("block_output_cosine")),
         resid_in_drift=_as_float(metrics.get("residual_drift_relative_norm")),
         expert_load_js=_as_float(metrics.get("expert_load_js_bits")),
@@ -426,6 +442,7 @@ def import_multiblock_metrics(
         seed=_as_int(chain.get("token_seed")),
         decision=decision,
         provenance=provenance,
+        top_k=_as_int(chain.get("top_k")),
     )
     rows: list[ImportedExperimentRow] = []
     for entry in chain["per_block"]:

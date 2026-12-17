@@ -127,9 +127,18 @@ def _is_journal_config(path: Path) -> bool:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         return False
-    if raw.get("matrix_version") or raw.get("baseline_quantization"):
+    classic = {"matrix_version", "baseline_quantization", "select", "exclude", "comment"}
+    if classic.intersection(raw):
         return False
-    return True
+    if {"config_revision", "retry"}.intersection(raw):
+        return True
+    # A classic model requires a family and can override its quantization axis.
+    models = raw.get("models")
+    return isinstance(models, list) and not any(_classic_model(model) for model in models)
+
+
+def _classic_model(model: object) -> bool:
+    return isinstance(model, dict) and bool({"family", "quantization"}.intersection(model))
 
 
 def _journal_retry(args: argparse.Namespace) -> RetryPolicy | None:

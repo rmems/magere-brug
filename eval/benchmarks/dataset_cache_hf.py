@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from benchmarks.dataset_cache_models import (
@@ -15,7 +16,7 @@ from benchmarks.dataset_hf_pin import (
     resolve_dataset_revision,
 )
 from benchmarks.dataset_jsonl import row_as_dict
-from benchmarks.dataset_support import catalog_entry, mapper_for
+from benchmarks.dataset_support import catalog_entry, mapper_for, resolve_cache_dir
 from benchmarks.dataset_types import (
     DatasetRecord,
     DatasetSpec,
@@ -49,6 +50,7 @@ def load_hf_split(
     subset: str | None,
     split: str,
     revision: str,
+    cache_dir: Path,
 ) -> Any:
     if hf_load_dataset is None:
         raise ImportError(
@@ -65,6 +67,7 @@ def load_hf_split(
         name=subset,
         split=split,
         revision=revision,
+        cache_dir=str(cache_dir / "hf" / revision),
     )
 
 
@@ -135,6 +138,7 @@ def fetch_huggingface_dataset(spec: DatasetSpec) -> FetchResult:
         spec.hf_subset,
         spec.generic_split(),
         resolved_revision,
+        resolve_cache_dir(spec),
     )
     allow_empty_prompt = _empty_prompt_allowed(spec)
     records = _collect_hf_records(dataset, spec, allow_empty_prompt)

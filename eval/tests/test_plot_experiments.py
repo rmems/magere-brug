@@ -288,3 +288,33 @@ def test_source_path_label_is_not_opened(tmp_path):
     text = written["markdown"].read_text()
     assert "![" not in text
     assert "](" not in text
+
+
+def test_normalized_failure_survives_import_comparison_and_plotting(tmp_path):
+    from magere_eval.compare import build_comparison, load_experiment_rows
+    from magere_eval.experiment_import import import_multiblock_metrics
+
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    raw["chain"]["per_block"][1]["expert_only"]["status"] = "failed"
+    imported = import_multiblock_metrics(raw, source_path="results.json")
+    path = tmp_path / "import.json"
+    path.write_text(json.dumps(imported.to_payload()), encoding="utf-8")
+    rows = load_experiment_rows([path])
+    assert [pair["block_index"] for pair in build_comparison(rows).by_block] == [0]
+    _, payload = report(path, tmp_path)
+    failed = _block_observation(payload, "route_top1_agreement", "expert_only", 1)
+    assert failed["status"] == "failed"
+    assert failed["value"] is None
+
+
+def test_normalized_route_keeps_fixture_and_gate_status(tmp_path):
+    from magere_eval.experiment_import import import_experiment
+
+    result = import_experiment(FIXTURES / "route_preservation.sample.json")
+    path = tmp_path / "route.json"
+    path.write_text(json.dumps(result.to_payload()), encoding="utf-8")
+    _, payload = report(path, tmp_path)
+    cohort = payload["cohorts"][0]
+    assert cohort["input_provenance"] == "fixture"
+    observation = _block_observation(payload, "route_top1_agreement", "attention_only", 0)
+    assert "gate status: fail" in observation["notes"]

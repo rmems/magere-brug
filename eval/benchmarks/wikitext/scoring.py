@@ -45,6 +45,12 @@ def language_model_corpus_prediction(
     adapter: ModelAdapter, records: Sequence[DatasetRecord]
 ) -> Prediction:
     """Score records as one continuous corpus, preserving their boundaries."""
-    return _prediction_from_text(
-        adapter, "".join(document_text(record) for record in records)
-    )
+    parts: list[str] = []
+    for record in records:
+        text = document_text(record)
+        if not text:
+            continue
+        if parts and not parts[-1][-1].isspace() and not text[0].isspace():
+            parts.append("\n")
+        parts.append(text)
+    return _prediction_from_text(adapter, "".join(parts))

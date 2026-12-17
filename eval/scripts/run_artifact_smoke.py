@@ -27,6 +27,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     formats = [value.strip() for value in args.formats.split(",") if value.strip()]
+    if not formats or set(formats) - {"json", "csv"}:
+        raise SystemExit("smoke formats must be json, csv or both")
     payload = run_artifact_smoke(
         manifest_path=args.manifest.resolve(),
         output_dir=args.output_dir,

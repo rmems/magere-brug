@@ -10,6 +10,7 @@ from benchmarks.dataset_cache_models import (
     DEFAULT_CACHE_MODE,
     CacheMode,
     jsonl_provenance_metadata,
+    normalize_license,
     parse_cache_mode,
 )
 from benchmarks.dataset_jsonl import records_from_jsonl, require_canonical_record
@@ -337,7 +338,7 @@ def _load_hf_or_fallback(
             ValueError(f"hf dataset '{spec.name}' is missing hf_id"),
         )
     try:
-        return records_from_hf(
+        records, metadata = records_from_hf(
             MappedHfSpec(
                 name=spec.name,
                 hf_id=hf_id,
@@ -353,6 +354,9 @@ def _load_hf_or_fallback(
             allow_fetch=cache_mode is not CacheMode.OFFLINE,
             refresh=cache_mode is CacheMode.ONLINE,
         )
+        if spec.upstream_license:
+            metadata["dataset_upstream_license"] = normalize_license(spec.upstream_license)
+        return records, metadata
     except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
         return _fallback_jsonl(spec, jsonl_path, map_row, exc)
 

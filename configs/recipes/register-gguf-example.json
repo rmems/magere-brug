@@ -9,7 +9,7 @@
   "outputs": {
     "manifest_id": "olmoe-1b-7b-instruct-v1",
     "register": true,
-    "registry_path": "artifacts/registry.json"
+    "registry_path": "registry.json"
   },
   "handoff": {
     "quantization_eval": {

@@ -111,11 +111,14 @@ def _rows_from_experiment_import_report(path: Path, raw: dict[str, Any]) -> list
     results = raw.get("results")
     if not isinstance(results, list) or not results:
         raise CompareError(f"experiment-import report missing results[]: {path}")
+    run = raw.get("run")
+    schema = run.get("schema") if isinstance(run, dict) else None
     rows = []
     for item in results:
         if isinstance(item, dict):
             row = _normalize_pack_provenance(dict(item))
             row.setdefault("source_path", str(path))
+            row.setdefault("schema", schema)
             rows.append(row)
     if not rows:
         raise CompareError(f"no dict rows in results[]: {path}")
@@ -134,6 +137,18 @@ def _rows_from_experiment(
     return [row.to_report_row() for row in imported.rows]
 
 
+def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]]:
+    raw = _load_json_object(path)
+    if isinstance(raw.get("results"), list):
+        rows = _rows_from_experiment_import_report(path, raw)
+    else:
+        rows = _rows_from_experiment(path, arms)
+    identity = str(path.resolve())
+    for row in rows:
+        row["_input_report"] = identity
+    return rows
+
+
 def load_experiment_rows(
     paths: list[Path],
     *,
@@ -145,11 +160,7 @@ def load_experiment_rows(
     all_rows: list[dict[str, Any]] = []
     for path in paths:
         path = Path(path)
-        raw = _load_json_object(path)
-        if isinstance(raw.get("results"), list):
-            all_rows.extend(_rows_from_experiment_import_report(path, raw))
-        else:
-            all_rows.extend(_rows_from_experiment(path, arms))
+        all_rows.extend(_input_rows(path, arms))
     if arms:
         allowed = set(arms)
         all_rows = [r for r in all_rows if r.get("arm") in allowed]
@@ -263,6 +274,8 @@ def _pair_block_entry(
     treat = by_key.get((block, treatment_arm))
     if base is None or treat is None:
         return None
+    if any(row.get("status") not in (None, "ok") for row in (base, treat)):
+        return None
     _require_matching_context(block, base, treat)
     entry: dict[str, Any] = {
         "block_index": block,
@@ -286,14 +299,15 @@ def _require_matching_context(
     """Reject a same-block arm pair when its experiment context differs."""
     context_keys = ("model_family", "tokens", "seed")
     mismatches = [
-        key for key in context_keys if base.get(key) != treat.get(key)
+        key for key in (*context_keys, "schema") if base.get(key) != treat.get(key)
     ]
     if mismatches:
         raise CompareError(
             f"incompatible comparison context for block={block}: "
             + ", ".join(mismatches)
         )
-    if base.get("source_path") != treat.get("source_path") and any(
+    cross_file = any(base.get(k) != treat.get(k) for k in ("source_path", "_input_report"))
+    if cross_file and any(
         base.get(key) is None for key in context_keys
     ):
         raise CompareError(f"insufficient comparison context for block={block}")
@@ -355,7 +369,7 @@ def build_comparison(
     by_block = _build_by_block_rows(by_key, baseline_arm, treatment_arm)
     flat = sorted(rows, key=_sort_key_block_arm)
     return CompareResult(
-        rows=[_json_safe(row) for row in flat],
+        rows=[_json_safe({k: v for k, v in row.items() if k != "_input_report"}) for row in flat],
         by_block=[_json_safe(entry) for entry in by_block],
         sources=sources,
         arms=arms,

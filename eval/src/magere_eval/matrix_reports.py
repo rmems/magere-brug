@@ -10,6 +10,7 @@ from benchmarks.jsonio import ensure_dir, write_json
 from benchmarks.reporting import write_csv
 from magere_eval.markdown import markdown_text
 from magere_eval.matrix_config import MatrixError
+from magere_eval.report_id import validate_run_id
 
 SUPPORTED_REPORT_FORMATS = frozenset({"json", "csv", "markdown"})
 
@@ -84,6 +85,7 @@ def write_matrix_reports(
     formats = validate_formats(formats)
     if "csv" in formats and not report.cells:
         raise MatrixError("no matrix cells to write to csv")
+    validate_run_id(report.run_id, MatrixError)
     written: dict[str, Path] = {}
     _write_json_report(report, output_dir, formats, written)
     _write_csv_reports(report, output_dir, formats, written)

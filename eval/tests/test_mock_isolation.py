@@ -173,3 +173,28 @@ def test_artifact_hash_is_bounded_and_skipped_on_failure(tmp_path: Path) -> None
     payload = run_artifact_smoke(manifest, tmp_path / "out", ["json"])
     assert payload["result"]["status"] == "failed"
     assert load_evidence(payload["evidence"]).source_artifact_sha256 is None
+
+
+def test_evidence_markdown_escapes_external_text_and_roundtrips() -> None:
+    from benchmarks.artifact_smoke import _SmokeFacts, _smoke_evidence
+    from magere_eval.evidence_io import parse_evidence_markdown, render_evidence_markdown
+
+    payload = _smoke_evidence(_SmokeFacts("fixture", 1))
+    payload["notes"] = "![x](https://invalid.example/) <img> \x60x\x60 | \n &lt; \\\\"
+    record = load_evidence(payload)
+    rendered = render_evidence_markdown([record])
+    assert "![" not in rendered and "<img>" not in rendered and "\x60x\x60" not in rendered
+    assert parse_evidence_markdown(rendered) == [record]
+
+
+def test_unlabeled_prompts_do_not_count_as_incorrect() -> None:
+    from benchmarks.dataset_types import DatasetRecord
+    from benchmarks.metrics import MetricsAccumulator
+    from benchmarks.models import Prediction
+
+    accumulator = MetricsAccumulator()
+    prediction = Prediction(output="answer", logprob=-1, tokens=1)
+    accumulator.add(DatasetRecord("prompt"), prediction)
+    assert accumulator.summary(None, None).accuracy is None
+    accumulator.add(DatasetRecord("prompt", "answer"), prediction)
+    assert accumulator.summary(None, None).accuracy == 1.0

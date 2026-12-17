@@ -325,17 +325,25 @@ def comparison_metrics(
     )
 
 
+BaselineKey = tuple[str, str, str, str | None, DatasetSpec]
+
+
+def baseline_key(cell: MatrixCell) -> BaselineKey:
+    model = cell.model
+    return model.name, model.family, model.backend, model.revision, cell.dataset
+
+
 def index_baselines(
     outcomes: Iterable[CellOutcome],
     baseline_quantization: str,
-) -> dict[tuple[str, str], CellOutcome]:
-    indexed: dict[tuple[str, str], CellOutcome] = {}
+) -> dict[BaselineKey, CellOutcome]:
+    indexed: dict[BaselineKey, CellOutcome] = {}
     for outcome in outcomes:
         if outcome.status is not CellStatus.COMPLETED:
             continue
         if outcome.cell.quantization != baseline_quantization:
             continue
-        key = (outcome.cell.model.name, outcome.cell.dataset.name)
+        key = baseline_key(outcome.cell)
         indexed[key] = outcome
     return indexed
 

@@ -87,6 +87,7 @@ class CellIdentity:
                 "hf_id": self.dataset.hf_id,
                 "hf_subset": self.dataset.hf_subset,
                 "max_samples": self.dataset.max_samples,
+                "min_samples": self.dataset.min_samples,
                 "name": self.dataset.name,
                 "path": self.dataset.config_relative_path or self.dataset.path,
                 "revision": self.dataset.revision,

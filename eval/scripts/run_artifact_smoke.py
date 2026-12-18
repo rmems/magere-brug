@@ -30,7 +30,7 @@ def main() -> None:
     if not formats or set(formats) - {"json", "csv"}:
         raise SystemExit("smoke formats must be json, csv or both")
     payload = run_artifact_smoke(
-        manifest_path=args.manifest.resolve(),
+        manifest_path=args.manifest.absolute(),
         output_dir=args.output_dir,
         formats=formats,
         dataset_path=args.dataset.resolve() if args.dataset is not None else None,

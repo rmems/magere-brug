@@ -200,6 +200,17 @@ def test_handoff_rejects_missing_or_external_source(tmp_path: Path, source_forma
             load_manifest(handoff)
 
 
+def test_symlinked_native_manifest_uses_named_directory(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    _write_json(target / "manifest.json", _native_manifest("model.gguf"))
+    (tmp_path / "alias.json").symlink_to(target / "manifest.json")
+    for directory in (tmp_path, target):
+        (directory / "model.ternary").write_bytes(directory.name.encode())
+    smoke = run_artifact_smoke(tmp_path / "alias.json", tmp_path / "out", ["json"])
+    assert Path(smoke["result"]["artifact_path"]).samefile(tmp_path / "model.ternary")
+
+
 @pytest.mark.parametrize("name", ["register-gguf-example", "register-deepseek-gguf-example"])
 def test_ready_example_handoff_with_default_registry(tmp_path: Path, name: str) -> None:
     root = Path(__file__).resolve().parents[2]
@@ -219,3 +230,9 @@ def test_ready_example_handoff_with_default_registry(tmp_path: Path, name: str) 
     result = run_artifact_smoke(handoff, tmp_path / "out", ["json"])["result"]
     assert result["status"] == "success"
     assert Path(result["artifact_path"]).samefile(gguf)
+    assert result["quantization"] == manifest["quantization"]["method"]
+    assert result["bits"] == manifest["quantization"]["bits"]
+    if result["bits"] == 16:
+        assert result["perplexity"] is not None
+    else:
+        assert result["perplexity"] is None

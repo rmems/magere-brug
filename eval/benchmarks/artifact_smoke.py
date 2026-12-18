@@ -46,6 +46,7 @@ class ArtifactSelection:
     generated_format: str | None
     artifact_path: str | None
     failure_reason: str | None = None
+    bits: int | None = None
 
 
 def _resolve_path(base_path: Path, raw_path: str | None) -> Path | None:
@@ -67,6 +68,7 @@ def _success_generated_selection(
         quantization_name=artifact.quantization_method or artifact.format.value,
         generated_format=artifact.format.value,
         artifact_path=str(resolved),
+        bits=artifact.bits,
     )
 
 
@@ -106,7 +108,8 @@ def select_artifact_for_smoke(manifest: ModelManifest, base_path: Path) -> Artif
         status="failed" if error else "success",
         source_format=source.format.value,
         runtime_format=runtime,
-        quantization_name=profile,
+        quantization_name=source.quantization_method or profile,
+        bits=source.bits,
         generated_format=None,
         artifact_path=str(path) if path and (error or path.exists()) else None,
         failure_reason=error,
@@ -320,6 +323,7 @@ def _smoke_payload(
         "runtime_format": selection.runtime_format,
         "generated_format": selection.generated_format,
         "quantization": selection.quantization_name,
+        "bits": selection.bits,
         "artifact_path": selection.artifact_path,
         "gpu": gpu_names[0] if gpu_names else None,
         "cuda": metadata.telemetry.system.cuda_version,
@@ -388,9 +392,13 @@ def _write_reports(output_dir: Path, formats: list[str], payload: dict[str, Any]
 def _mock_profile(selection: ArtifactSelection) -> QuantizationProfile | None:
     registry = default_quantization_registry()
     name = selection.quantization_name
+    if name == "none" and selection.bits == 16:
+        name = "fp16"
     if selection.generated_format == "binary" or name not in registry.supported_names():
         return None
     profile = registry.get(name)
+    if selection.bits is not None and profile.bits != selection.bits:
+        return None
     return profile if profile.supported else None
 
 

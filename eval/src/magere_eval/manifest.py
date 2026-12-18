@@ -34,6 +34,8 @@ class ArtifactStatus(str, Enum):
 class SourceArtifact(BaseModel):
     format: ArtifactFormat
     path: str | None = None
+    quantization_method: str | None = None
+    bits: int | None = None
     hf_repo_id: str | None = None
     hf_revision: str | None = None
     url: str | None = None
@@ -201,10 +203,13 @@ class _NativeManifest(BaseModel):
                 calibration_dataset=quantization.get("calibration_dataset"),
             )
             generated.append(GeneratedArtifact.model_validate(fields))
+        source = self.source_artifact.eval_fields(base)
+        if not generated and self.quantization:
+            source.update(quantization_method=self.quantization.get("method"), bits=self.quantization.get("bits"))
         return ModelManifest(
             model_name=self.model.name,
             model_family=self.model.family,
-            source_artifact=SourceArtifact.model_validate(self.source_artifact.eval_fields(base)),
+            source_artifact=SourceArtifact.model_validate(source),
             generated_artifacts=generated,
         )
 
@@ -215,10 +220,11 @@ def _read_document(path: Path) -> Any:
 
 def load_manifest(path: Path) -> ModelManifest:
     """Load a legacy eval manifest, native artifact manifest, or recipe handoff."""
-    path = path.resolve()
+    # Registration resolves local artifacts beside the named file, even for a symlink.
+    path = path.parent.resolve() / path.name
     raw = _read_document(path)
     if isinstance(raw, dict) and "schema" in raw and "model_name" not in raw:
-        return _load_handoff(raw, path)
+        return _load_handoff(raw, path.resolve())
     if isinstance(raw, dict) and "metadata" in raw and "model_name" not in raw:
         return _NativeManifest.model_validate(raw).to_eval_manifest(path.parent)
     return ModelManifest.model_validate(raw)

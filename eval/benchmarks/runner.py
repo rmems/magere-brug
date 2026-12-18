@@ -66,6 +66,7 @@ class DatasetResult:
     dataset_load_source: str | None = None
     dataset_fallback: bool = False
     dataset_hf_error: str | None = None
+    execution_kind: str | None = None
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -160,7 +161,12 @@ def build_metadata(run_name: str, seed: int) -> RunMetadata:
     )
 
 
-def load_datasets(config: dict[str, Any], base_path: Path) -> list[LoadedDataset]:
+def load_datasets(
+    config: dict[str, Any],
+    base_path: Path,
+    *,
+    snapshots: dict[DatasetSpec, LoadedDataset] | None = None,
+) -> list[LoadedDataset]:
     registry = default_dataset_registry()
     cache_cfg = config.get("dataset_cache") or {}
     datasets = []
@@ -171,8 +177,13 @@ def load_datasets(config: dict[str, Any], base_path: Path) -> list[LoadedDataset
             path = Path(spec.path)
             if not path.is_absolute():
                 spec = replace(spec, path=str((base_path / path).resolve()))
-        loader = registry.loader_for(spec.source)
-        datasets.append(loader.load(spec))
+        if snapshots is not None and spec in snapshots:
+            datasets.append(snapshots[spec])
+            continue
+        dataset = registry.loader_for(spec.source).load(spec)
+        if snapshots is not None:
+            snapshots[spec] = dataset
+        datasets.append(dataset)
     return datasets
 
 
@@ -282,6 +293,7 @@ def run_benchmarks_from_config(
     seed_override: int | None = None,
     *,
     config_base_path: Path,
+    dataset_snapshots: dict[DatasetSpec, LoadedDataset] | None = None,
 ) -> tuple[RunMetadata, list[DatasetResult]]:
     """Run a benchmark from an in-memory config (used by the matrix runner)."""
     if not config.get("datasets"):
@@ -296,7 +308,7 @@ def run_benchmarks_from_config(
     model_spec = ModelSpec.from_dict(config["model"])
     results = _evaluate_matrix_cell(
         model_spec,
-        load_datasets(config, config_base_path),
+        load_datasets(config, config_base_path, snapshots=dataset_snapshots),
         config.get("quantization") or ["fp16"],
         _EvalContext(seed=seed, telemetry=metadata.telemetry, corinth=corinth),
     )
@@ -382,6 +394,7 @@ def _evaluate_dataset(
         sample_count=len(dataset.records),
         quantization=profile,
         metrics=accumulator.adapter_summary(profile, adapter.execution_kind),
+        execution_kind=adapter.execution_kind.value,
         telemetry=ctx.telemetry,
         dataset_upstream_license=provenance["dataset_upstream_license"],
         dataset_license_scope=provenance["dataset_license_scope"],
@@ -397,6 +410,7 @@ def _evaluate_dataset(
 def _dataset_row(result: DatasetResult) -> dict[str, Any]:
     return {
         "dataset": result.dataset,
+        "execution_kind": result.execution_kind,
         "split": result.split,
         "sample_count": result.sample_count,
         "dataset_upstream_license": result.dataset_upstream_license,

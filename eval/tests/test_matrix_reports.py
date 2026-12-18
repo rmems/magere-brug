@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import html
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -110,6 +112,9 @@ def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
     assert md_path.exists()
     payload = json.loads(json_path.read_text(encoding="utf-8"))
     assert payload["matrix"]["cell_count"] == 2
+    assert payload["by_family"][0]["execution_kinds"] == ["mock"]
+    with family_csv.open(newline="") as handle:
+        assert next(csv.DictReader(handle))["execution_kinds"] == "mock"
     assert {row["quantization"] for row in payload["cells"]} == {"fp16", "ternary"}
     markdown = md_path.read_text(encoding="utf-8")
     header = markdown.splitlines()[0]
@@ -122,6 +127,24 @@ def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
     assert "Family aggregates" in markdown
     assert "olmoe" in markdown
     assert report.completed == 2
+
+
+def test_family_reports_preserve_mixed_execution_kinds_on_resume(tmp_path: Path) -> None:
+    matrix = load_experiment_matrix(mini_config(tmp_path, models=[{"name": "m", "family": "f"}]))
+
+    class MixedExecutor(RecordingExecutor):
+        def run_cell(self, cell, **kwargs):
+            kind = "mock" if cell.quantization == "fp16" else "measured"
+            return replace(super().run_cell(cell, **kwargs), execution_kind=kind)
+
+    executor = MixedExecutor()
+    for run_id in ("first", "resumed"):
+        make_runner(matrix, tmp_path, executor=executor, run_id=run_id).run()
+        payload = json.loads((tmp_path / "json" / f"{run_id}.matrix.json").read_bytes())
+        assert payload["by_family"][0]["execution_kinds"] == ["measured", "mock"]
+        with (tmp_path / "csv" / f"{run_id}.matrix-family.csv").open(newline="") as handle:
+            assert next(csv.DictReader(handle))["execution_kinds"] == "measured,mock"
+    assert len(executor.calls) == 2
 
 
 def test_comparison_without_baseline_is_null() -> None:

@@ -39,7 +39,7 @@ MATRIX_VERSION = matrix_config.MATRIX_VERSION
 MatrixSelect = matrix_config.MatrixSelect
 slugify = matrix_config.slugify
 
-PROGRESS_VERSION = 1
+PROGRESS_VERSION = 2
 PROGRESS_FILENAME = "matrix-progress.json"
 
 
@@ -79,6 +79,7 @@ class CellOutcome:
     vram_gb: float | None
     bits: int | None
     error: str | None = None
+    execution_kind: str | None = None
 
     @staticmethod
     def failed(cell: MatrixCell, error: str) -> CellOutcome:
@@ -219,36 +220,50 @@ def load_experiment_matrix(
     )
 
 
-def matrix_execution_fingerprint(matrix: ExperimentMatrix, *, seed: int) -> str:
+def matrix_execution_fingerprint(
+    matrix: ExperimentMatrix, *, seed: int, checksums: Mapping[str, str] | None = None
+) -> str:
     """Stable id for the selected cell set, run settings, and local dataset bytes."""
+    if checksums is None:
+        checksums = local_dataset_checksums(matrix)
     payload = "\n".join(
         (
             matrix.name,
             str(seed),
             matrix.baseline_quantization,
             *sorted(cell.cell_id for cell in matrix.cells),
-            *_local_dataset_fingerprints(matrix),
+            *(json.dumps([name, digest]) for name, digest in sorted(checksums.items())),
         )
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def _local_dataset_fingerprints(matrix: ExperimentMatrix) -> list[str]:
+def _dataset_checksum(matrix: ExperimentMatrix, location: str) -> str:
     base = matrix.config_path.parent if matrix.config_path is not None else Path(".")
-    paths = sorted({
-        (cell.dataset.config_relative_path or cell.dataset.path, cell.dataset.path)
+    try:
+        with (base / location).open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+    except FileNotFoundError:
+        return "missing"
+
+
+def local_dataset_checksums(matrix: ExperimentMatrix) -> dict[str, str]:
+    paths = {
+        cell.dataset.config_relative_path or cell.dataset.path: cell.dataset.path
         for cell in matrix.cells if cell.dataset.path
-    })
-    fingerprints = []
-    for name, location in paths:
-        path = base / location
-        try:
-            with path.open("rb") as handle:
-                digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        except FileNotFoundError:
-            digest = "missing"
-        fingerprints.append(json.dumps([name, digest]))
-    return fingerprints
+    }
+    return {name: _dataset_checksum(matrix, path) for name, path in paths.items()}
+
+
+def verify_cell_input(
+    matrix: ExperimentMatrix, cell: MatrixCell, checksums: Mapping[str, str]
+) -> None:
+    path = cell.dataset.path
+    if not path:
+        return
+    expected = checksums[cell.dataset.config_relative_path or path]
+    if _dataset_checksum(matrix, path) != expected:
+        raise MatrixError(f"dataset changed during evaluation: {cell.dataset.name}")
 
 
 def cell_progress_spec(cell: MatrixCell) -> dict[str, Any]:
@@ -382,8 +397,13 @@ def _family_summary(
     baseline_quantization: str,
 ) -> dict[str, Any]:
     compared = _non_baseline_rows(items, baseline_quantization)
+    kinds = {
+        row.get("execution_kind") or ("mock" if row.get("backend") == "mock" else "unknown")
+        for row in items
+    }
     return {
         "family": family,
+        "execution_kinds": sorted(kinds),
         "cell_count": len(items),
         "model_count": len({row["model"] for row in items}),
         "mean_accuracy": _column_mean(items, "accuracy"),
@@ -412,6 +432,7 @@ def outcome_to_progress(outcome: CellOutcome) -> dict[str, Any]:
         "cell_spec": cell_progress_spec(outcome.cell),
         "status": outcome.status.value,
         "run_id": outcome.run_id,
+        "execution_kind": outcome.execution_kind,
         "accuracy": outcome.accuracy,
         "perplexity": outcome.perplexity,
         "throughput": outcome.throughput,
@@ -428,6 +449,7 @@ def outcome_from_progress(cell: MatrixCell, stored: dict[str, Any]) -> CellOutco
         cell=cell,
         status=status,
         run_id=_optional_str(stored.get("run_id")),
+        execution_kind=_optional_str(stored.get("execution_kind")),
         accuracy=_as_float(stored.get("accuracy")),
         perplexity=_as_float(stored.get("perplexity")),
         throughput=_as_float(stored.get("throughput")),

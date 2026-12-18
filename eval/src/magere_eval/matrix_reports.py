@@ -20,6 +20,7 @@ _CELL_COLUMNS = (
     "model",
     "family",
     "backend",
+    "execution_kind",
     "quantization",
     "dataset",
     "run_id",
@@ -38,6 +39,7 @@ _CELL_COLUMNS = (
 
 _FAMILY_COLUMNS = (
     "family",
+    "execution_kinds",
     "cell_count",
     "model_count",
     "mean_accuracy",
@@ -122,10 +124,10 @@ def _write_csv_reports(
     if not report.by_family:
         return
     family_path = output_dir / "csv" / f"{report.run_id}.matrix-family.csv"
-    write_csv(
-        family_path,
-        [_ordered_row(row, _FAMILY_COLUMNS) for row in report.by_family],
-    )
+    families = [_ordered_row(row, _FAMILY_COLUMNS) for row in report.by_family]
+    for family in families:
+        family["execution_kinds"] = ",".join(family["execution_kinds"])
+    write_csv(family_path, families)
     written["csv_family"] = family_path
 
 

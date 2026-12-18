@@ -53,7 +53,9 @@ measurements unavailable or unsupported.
 For comparisons, include the baseline profile (by default `fp16`) for
 each model and dataset. You can also run a single profile. Without a
 matching baseline, comparison metrics stay unset. Likelihood-only datasets
-contribute perplexity and are excluded from mean accuracy.
+contribute perplexity and are excluded from mean accuracy. Family summaries
+list the execution kinds of completed cells in `execution_kinds`. JSON uses
+an array and CSV uses a comma-separated field.
 
 ```bash
 uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json --output-dir reports/journal
@@ -65,9 +67,17 @@ runs set the seed and selected datasets in the config. Both runners use
 config-relative dataset names and verify local contents on resume. Moving
 a checkout preserves matching results for local files. Hub and fallback
 inputs are reevaluated on resume because a branch can move or the selected
-source can change. A missing per-cell report also triggers reevaluation. If a saved run predates portable
-dataset identities, start in a new output directory. For classic runs, use `--fresh`
-when dataset contents change or saved progress predates fingerprinting.
+source can change. A missing per-cell report also triggers reevaluation.
+If a saved run predates portable dataset identities, start in a new output
+directory.
+
+The classic runner loads each dataset once per run so baseline and quantized
+cells score the same rows, even if the Hub becomes available midway through.
+It also checks local files before and after each cell. If a file changes,
+the runner stops without saving the affected cell as complete.
+Restore the original data to resume, or use `--fresh` for changed data or
+version 1 progress files that predate per-cell checks.
+
 The larger JSON and TOML examples describe the same 21 mock cells across
 six model families.
 

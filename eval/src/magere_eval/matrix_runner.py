@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, assert_never
 
+from benchmarks.datasets import DatasetSpec, LoadedDataset
 from benchmarks.jsonio import ensure_dir, write_json
 from benchmarks.runner import run_benchmarks_from_config
 from magere_eval import matrix_reports
@@ -27,10 +28,12 @@ from magere_eval.matrix import (
     dataset_payload,
     family_aggregates,
     index_baselines,
+    local_dataset_checksums,
     matrix_execution_fingerprint,
     outcome_from_progress,
     outcome_to_progress,
     validate_cell_progress,
+    verify_cell_input,
 )
 from magere_eval.matrix_reports import (
     MatrixReport,
@@ -58,6 +61,10 @@ class BenchmarkCellExecutor:
 
     def __init__(self, config_base_path: Path) -> None:
         self._base = Path(config_base_path)
+        self._snapshots: dict[DatasetSpec, LoadedDataset] = {}
+
+    def clear_snapshots(self) -> None:
+        self._snapshots.clear()
 
     def run_cell(
         self,
@@ -84,6 +91,7 @@ class BenchmarkCellExecutor:
             formats,
             seed,
             config_base_path=self._base,
+            dataset_snapshots=self._snapshots,
         )
         if not results:
             return CellOutcome.failed(cell, "benchmark runner produced no results")
@@ -93,6 +101,7 @@ class BenchmarkCellExecutor:
             cell=cell,
             status=CellStatus.COMPLETED,
             run_id=metadata.run_id,
+            execution_kind=result.execution_kind,
             accuracy=metrics.accuracy,
             perplexity=metrics.perplexity,
             throughput=metrics.throughput,
@@ -141,7 +150,15 @@ class MatrixRunner:
         return self.output_dir / PROGRESS_FILENAME
 
     def run(self) -> MatrixReport:
-        fingerprint = matrix_execution_fingerprint(self.matrix, seed=self.seed)
+        try:
+            return self._run()
+        finally:
+            if isinstance(self.executor, BenchmarkCellExecutor):
+                self.executor.clear_snapshots()
+
+    def _run(self) -> MatrixReport:
+        checksums = local_dataset_checksums(self.matrix)
+        fingerprint = matrix_execution_fingerprint(self.matrix, seed=self.seed, checksums=checksums)
         ensure_dir(self.output_dir)
         progress = self._load_progress(fingerprint) if self.resume else {"cells": {}}
         stored_cells = progress.get("cells")
@@ -150,7 +167,9 @@ class MatrixRunner:
 
         outcomes: list[CellOutcome] = []
         for cell in self.matrix.cells:
+            verify_cell_input(self.matrix, cell, checksums)
             outcome = self._run_or_resume(cell, stored_cells, fingerprint)
+            verify_cell_input(self.matrix, cell, checksums)
             outcomes.append(outcome)
             stored_cells[cell.cell_id] = outcome_to_progress(outcome)
             self._write_progress(stored_cells, fingerprint)
@@ -293,6 +312,8 @@ def default_matrix_run_id() -> str:
 def _validate_progress_header(
     payload: dict[str, Any], matrix: ExperimentMatrix, *, seed: int, fingerprint: str
 ) -> None:
+    if payload.get("version") != PROGRESS_VERSION:
+        raise MatrixError("unsupported matrix progress version; rerun with --fresh")
     if payload.get("matrix_name") != matrix.name:
         raise MatrixError(
             "progress file belongs to a different matrix_name; rerun with --fresh"
@@ -388,6 +409,7 @@ def _cell_row(outcome: CellOutcome, compared: ComparisonMetrics) -> dict[str, An
         "model": cell.model.name,
         "family": cell.model.family,
         "backend": cell.model.backend,
+        "execution_kind": outcome.execution_kind,
         "quantization": cell.quantization,
         "dataset": cell.dataset.name,
         "run_id": outcome.run_id,

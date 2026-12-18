@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from benchmarks.dataset_support import catalog_entry, resolve_hf_split
-from benchmarks.datasets import DatasetSpec
+from benchmarks.datasets import DatasetRecord, DatasetSpec
 from magere_eval.matrix import (
     CORINTH_CANAL_FAMILIES,
     CellOutcome,
@@ -163,6 +163,35 @@ def test_resume_skips_completed_cells(tmp_path: Path) -> None:
     assert second.calls == [fail_id]
 
 
+def test_classic_runner_shares_named_rows_only_within_one_run(tmp_path, monkeypatch):
+    path = mini_config(
+        tmp_path,
+        models=[{"name": "m", "family": "f"}],
+        extra={"datasets": [{"name": "piqa", "source": "piqa"}]},
+    )
+    output = tmp_path / "out"
+    runner = make_runner(load_experiment_matrix(path), output, formats=["json"])
+    loads = 0
+
+    def load(spec, **kwargs):
+        nonlocal loads
+        loads += 1
+        fallback = loads == 1
+        row = DatasetRecord(prompt=f"question {loads}", choices=["x", "y"], answer_index=0)
+        return [row], {"fallback": fallback, "resolved_revision": None if fallback else "a" * 40}
+
+    monkeypatch.setattr("benchmarks.dataset_support.load_with_fallback", load)
+    for attempt, revision in enumerate((None, "a" * 40), 1):
+        report = runner.run()
+        assert report.completed == 2
+        assert loads == attempt
+        for cell in report.cells:
+            folder = output / "cells" / cell["cell_id"] / "json"
+            result = json.loads((folder / f"{cell['run_id']}.json").read_text())["results"][0]
+            assert result["dataset_fallback"] is (revision is None)
+            assert result["dataset_resolved_revision"] == revision
+
+
 def test_resume_rejects_changed_dataset_contents(tmp_path: Path) -> None:
     matrix = load_experiment_matrix(mini_config(tmp_path))
     output = tmp_path / "out"
@@ -175,6 +204,48 @@ def test_resume_rejects_changed_dataset_contents(tmp_path: Path) -> None:
         make_runner(matrix, output, executor=executor).run()
     assert executor.calls == []
     assert make_runner(matrix, output, executor=executor, resume=False).run().completed == len(matrix.cells)
+
+
+@pytest.mark.parametrize("timing", ["during", "between"])
+def test_classic_progress_rejects_mid_run_edits(tmp_path: Path, monkeypatch, timing: str) -> None:
+    config = mini_config(tmp_path, models=[{"name": "m", "family": "f"}])
+    matrix = load_experiment_matrix(config)
+    dataset = tmp_path / "data.jsonl"
+    original = dataset.read_bytes()
+    output = tmp_path / "reports"
+    executor = RecordingExecutor()
+    runner = make_runner(matrix, output, executor=executor)
+    write = runner._write_progress
+    first, second = matrix.cells
+
+    def edit_after_write(cells, fingerprint):
+        write(cells, fingerprint)
+        trigger = "running" if timing == "during" else "completed"
+        if cells[first.cell_id]["status"] == trigger:
+            dataset.write_text(json.dumps({"prompt": "different", "reference": "answer"}))
+
+    monkeypatch.setattr(runner, "_write_progress", edit_after_write)
+    with pytest.raises(MatrixError, match="dataset changed"):
+        runner.run()
+    assert second.cell_id not in executor.calls
+    assert not list((output / "json").glob("*.matrix.json"))
+
+    dataset.write_bytes(original)
+    resumed = RecordingExecutor()
+    make_runner(matrix, output, executor=resumed).run()
+    expected = [first.cell_id, second.cell_id] if timing == "during" else [second.cell_id]
+    assert resumed.calls == expected
+
+
+def test_classic_resume_refuses_progress_without_per_cell_input_checks(tmp_path: Path) -> None:
+    matrix = load_experiment_matrix(mini_config(tmp_path))
+    runner = make_runner(matrix, tmp_path, executor=RecordingExecutor())
+    runner.run()
+    old = json.loads(runner.progress_path.read_bytes())
+    old["version"] = 1
+    runner.progress_path.write_text(json.dumps(old))
+    with pytest.raises(MatrixError, match="progress version.*--fresh"):
+        runner.run()
 
 
 def test_journal_mode_rejects_experiment_options(tmp_path: Path, capsys) -> None:
@@ -237,6 +308,7 @@ def test_end_to_end_with_mock_model_adapter(tmp_path: Path) -> None:
     assert len(json_reports) == 2
     ternary = next(row for row in report.cells if row["quantization"] == "ternary")
     fp16 = next(row for row in report.cells if row["quantization"] == "fp16")
+    assert report.by_family[0]["execution_kinds"] == ["mock"]
     assert ternary["compression_ratio"] == pytest.approx(16 / 2)
     if fp16["accuracy"]:
         assert ternary["relative_accuracy_drop"] is not None

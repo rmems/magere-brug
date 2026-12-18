@@ -13,6 +13,7 @@ from benchmarks.dataset_cache_models import (
 from benchmarks.dataset_hf_pin import (
     dataset_source_uri,
     is_commit_sha,
+    prepared_cache_dir,
     resolve_dataset_revision,
 )
 from benchmarks.dataset_jsonl import row_as_dict
@@ -63,11 +64,11 @@ def load_hf_split(
         )
     load = hf_load_dataset
     return load(
-        path=hf_id,
+        path=f"hf://datasets/{hf_id}",
         name=subset,
         split=split,
         revision=revision,
-        cache_dir=str(cache_dir / "hf" / revision),
+        cache_dir=str(prepared_cache_dir(cache_dir, hf_id, subset, revision)),
     )
 
 

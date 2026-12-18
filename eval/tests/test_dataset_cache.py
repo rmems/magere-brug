@@ -5,13 +5,14 @@ from __future__ import annotations
 import errno
 import json
 import math
+import os
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from benchmarks import dataset_cache_hf, dataset_mapped_cache
+from benchmarks import dataset_cache_hf, dataset_mapped_cache, dataset_hf_pin
 from benchmarks.dataset_cache import (
     MANIFEST_FILENAME,
     RECORDS_FILENAME,
@@ -23,7 +24,8 @@ from benchmarks.dataset_cache import (
 )
 from benchmarks.dataset_cache_io import read_in_dir, write_in_dir
 from benchmarks.dataset_mapped_cache import MappedHfSpec, records_from_hf
-from benchmarks.dataset_support import _load_hf_or_fallback
+from benchmarks.dataset_support import _load_hf_or_fallback, catalog_entry
+from benchmarks.hellaswag.loader import map_hellaswag_row
 from benchmarks.dataset_types import DatasetRecord, DatasetSpec
 from benchmarks.datasets import JsonlDatasetLoader
 from benchmarks.lambada.loader import calculate_perplexity
@@ -81,7 +83,7 @@ def test_invalid_record_with_matching_checksum_is_quarantined(tmp_path) -> None:
     with pytest.raises(CacheValidationError) as failure:
         DatasetCache(tmp_path, CacheMode.OFFLINE).load(spec, _offline)
     assert failure.value.reason == "invalid-record line=1"
-    assert (failure.value.quarantined_to / RECORDS_FILENAME).read_bytes() == invalid
+    assert (failure.value.quarantined_to / "entry" / RECORDS_FILENAME).read_bytes() == invalid
 
 
 @pytest.mark.parametrize("code,read,write", [
@@ -136,10 +138,69 @@ def test_lambada_uses_natural_log_probabilities() -> None:
     assert calculate_perplexity([-0.5, -1.5], [2]) == pytest.approx(math.e)
 
 
+@pytest.mark.parametrize("label", [True, 1.9])
+def test_hellaswag_requires_integral_labels(label) -> None:
+    raw = {"ctx": "q", "endings": ["a", "b", "c", "d"], "label": label}
+    with pytest.raises(ValueError, match="integer"):
+        map_hellaswag_row(raw)
+    assert map_hellaswag_row({**raw, "label": "1"}).answer_index == 1
+
+
+def test_quarantine_note_does_not_open_rejected_fifo(tmp_path) -> None:
+    cache = DatasetCache(tmp_path, CacheMode.OFFLINE)
+    spec = DatasetSpec("toy", hf_id="owner/toy", revision="a" * 40)
+    entry = cache.entry_dir(cache.key_for(spec))
+    entry.mkdir()
+    os.mkfifo(entry / "quarantine.json")
+    with pytest.raises(CacheValidationError) as error:
+        cache.load(spec, _offline)
+    wrapper = error.value.quarantined_to
+    assert (wrapper / "entry" / "quarantine.json").is_fifo()
+    assert (wrapper / "quarantine.json").is_file()
+
+
+def test_hub_transport_failure_keeps_cache(tmp_path, monkeypatch) -> None:
+    class Timeout(Exception):
+        pass
+
+    class Hub:
+        def dataset_info(self, *args, **kwargs):
+            raise Timeout
+
+    monkeypatch.setattr(dataset_hf_pin, "_TRANSPORT_ERRORS", (Timeout,))
+    monkeypatch.setattr(dataset_hf_pin, "HfApi", Hub)
+    spec = MappedHfSpec("toy", "owner/toy", None, "test", cache_dir=tmp_path)
+    cache = dataset_mapped_cache
+    path = cache.normalized_cache_path(spec)
+    cache._persist_mapped_cache(path, [DatasetRecord("cached", "a")], spec, "a" * 40)
+    rows, metadata = records_from_hf(spec, _offline, refresh=True)
+    assert metadata["stale"] and rows[0].prompt == "cached"
+
+
+def test_piqa_default_pin_and_split_expression(tmp_path, monkeypatch) -> None:
+    captured = []
+
+    def loader(*args, **kwargs):
+        captured.append(kwargs)
+        return [{"prompt": "one"}]
+
+    monkeypatch.setattr(dataset_mapped_cache, "hf_load_dataset", loader)
+    spec = DatasetSpec("piqa", source="piqa", split="validation[:1]", cache_dir=str(tmp_path))
+    for revision in (None, "b" * 40):
+        _load_hf_or_fallback(
+            replace(spec, revision=revision), catalog_entry("piqa"), None,
+            lambda row: DatasetRecord(row["prompt"], choices=["x", "y"], answer_index=0),
+        )
+    assert [call["revision"] for call in captured] == ["142c51238b3ca2bc61e9a075913871b8b600e8e1", "b" * 40]
+    assert all(call["split"] == "validation[:1]" for call in captured)
+    assert all("[" not in child.name for child in tmp_path.rglob("*"))
+
+
 def test_hub_prepared_cache_is_isolated_by_pin(tmp_path, monkeypatch) -> None:
     calls = []
 
     def load(*args, **kwargs):
+        assert (args[0] if args else kwargs["path"]) == "hf://datasets/owner/toy"
         calls.append(Path(kwargs["cache_dir"]))
         return []
 
@@ -149,7 +210,11 @@ def test_hub_prepared_cache_is_isolated_by_pin(tmp_path, monkeypatch) -> None:
     for pin in ("a" * 40, "b" * 40):
         dataset_mapped_cache._load_hf_rows(spec, pin)
         dataset_cache_hf.load_hf_split("owner/toy", None, "validation", pin, tmp_path)
-    assert calls == [tmp_path / "hf" / (letter * 40) for letter in "aabb"]
+        dataset_mapped_cache._load_hf_rows(replace(spec, hf_subset="de"), pin)
+        dataset_cache_hf.load_hf_split("owner/toy", "de", "validation", pin, tmp_path)
+    assert calls[::2] == calls[1::2]
+    assert len(set(calls)) == 4
+    assert all(path.is_relative_to(tmp_path / "hf") for path in calls)
 
 
 def test_no_publication_without_a_commit_or_safe_cache_path(tmp_path, monkeypatch) -> None:

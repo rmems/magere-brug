@@ -107,6 +107,8 @@ _register_entry(
         name="piqa",
         task=TaskKind.MULTIPLE_CHOICE,
         hf_id="ybisk/piqa",
+        # The upstream default branch requires a dataset script. Use its Parquet conversion.
+        default_revision="142c51238b3ca2bc61e9a075913871b8b600e8e1",
         sample_relpath="configs/datasets/piqa.sample.jsonl",
         default_split="validation",
     )
@@ -322,6 +324,12 @@ def _selected_jsonl(
     return None
 
 
+def _catalog_revision(spec: DatasetSpec, entry: CatalogEntry | None) -> str | None:
+    if spec.revision or entry is None or spec.hf_id not in (None, entry.hf_id):
+        return spec.revision
+    return entry.default_revision
+
+
 def _load_hf_or_fallback(
     spec: DatasetSpec,
     entry: CatalogEntry | None,
@@ -344,7 +352,7 @@ def _load_hf_or_fallback(
                 hf_id=hf_id,
                 hf_subset=hf_subset,
                 split=split,
-                revision=spec.revision,
+                revision=_catalog_revision(spec, entry),
                 max_samples=spec.max_samples,
                 cache_dir=cache_dir,
                 mapper_version=_mapper_version(entry),
@@ -358,6 +366,8 @@ def _load_hf_or_fallback(
             metadata["dataset_upstream_license"] = normalize_license(spec.upstream_license)
         return records, metadata
     except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
+        if "[" in split or "+" in split:
+            raise
         return _fallback_jsonl(spec, jsonl_path, map_row, exc)
 
 

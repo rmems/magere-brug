@@ -16,6 +16,7 @@ from benchmarks.dataset_cache_models import CacheValidationError
 from benchmarks.dataset_hf_pin import (
     dataset_source_uri,
     is_commit_sha,
+    prepared_cache_dir,
     resolve_dataset_revision,
 )
 from benchmarks.dataset_jsonl import (
@@ -86,9 +87,10 @@ def normalized_cache_path(spec: MappedHfSpec) -> Path:
 def _normalized_path_for(spec: MappedHfSpec, schema: str) -> Path:
     digest = cache_key_digest(spec, schema)
     cache_dir = _require_cache_dir(spec)
-    if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", value) for value in (spec.name, spec.split)):
+    split = digest if "[" in spec.split or "+" in spec.split else spec.split
+    if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", value) for value in (spec.name, split)):
         raise ValueError("invalid mapped cache name or split")
-    directory = cache_dir / "normalized" / spec.name / spec.split
+    directory = cache_dir / "normalized" / spec.name / split
     if not directory.resolve().is_relative_to(cache_dir.resolve()):
         raise ValueError("mapped cache directory escapes its root")
     return directory / f"{digest}.jsonl"
@@ -392,7 +394,7 @@ def _load_hf_rows(spec: MappedHfSpec, revision: str | None) -> Iterable[Any]:
     loader = _require_hf_loader()
     if not is_commit_sha(revision):
         raise ValueError("prepared Hub rows require a pinned commit")
-    hf_cache = _require_cache_dir(spec) / "hf" / revision
+    hf_cache = prepared_cache_dir(_require_cache_dir(spec), spec.hf_id, spec.hf_subset, revision)
     hf_cache.mkdir(parents=True, exist_ok=True)
     kwargs: dict[str, Any] = {"split": spec.split, "cache_dir": str(hf_cache)}
     if revision is not None:
@@ -411,8 +413,8 @@ def _call_hf_loader(
     loader: Callable[..., Any], spec: MappedHfSpec, kwargs: dict[str, Any]
 ) -> Iterable[Any]:
     if spec.hf_subset:
-        return loader(spec.hf_id, spec.hf_subset, **kwargs)
-    return loader(spec.hf_id, **kwargs)
+        return loader(f"hf://datasets/{spec.hf_id}", spec.hf_subset, **kwargs)
+    return loader(f"hf://datasets/{spec.hf_id}", **kwargs)
 
 
 def _map_hf_split(

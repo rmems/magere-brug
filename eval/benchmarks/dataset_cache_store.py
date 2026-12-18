@@ -6,7 +6,6 @@ import json
 import os
 import secrets
 import tempfile
-import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Never
@@ -281,19 +280,13 @@ class DatasetCache:
     def _quarantine(self, entry: Path, *, reason: str) -> Path:
         dest_parent = self.root / QUARANTINE_DIRNAME
         self._ensure_real_directory(dest_parent)
-        dest = self._unused_quarantine_path(dest_parent, entry.name)
+        dest = Path(tempfile.mkdtemp(prefix=f"{entry.name}-", dir=dest_parent))
         source = lstat_or_none(entry)
-        if source is None:
-            dest.mkdir(parents=True, exist_ok=True)
-        elif is_symlink(source):
-            dest.mkdir(parents=True, exist_ok=True)
+        if source is not None and is_symlink(source):
             write_text_nofollow(dest / "rejected-symlink", os.readlink(entry) + "\n")
             entry.unlink()
-        elif is_directory(source):
-            os.rename(entry, dest)
-        else:
-            dest.mkdir(parents=True, exist_ok=True)
-            os.rename(entry, dest / entry.name)
+        elif source is not None:
+            os.rename(entry, dest / "entry")
         note = {
             "reason": reason,
             "original_path": str(entry),
@@ -303,15 +296,6 @@ class DatasetCache:
             dest / "quarantine.json",
             json.dumps(note, indent=2, sort_keys=True) + "\n",
         )
-        return dest
-
-    def _unused_quarantine_path(self, dest_parent: Path, entry_name: str) -> Path:
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        dest = dest_parent / f"{entry_name}-{stamp}"
-        suffix = 1
-        while lstat_or_none(dest) is not None:
-            dest = dest_parent / f"{entry_name}-{stamp}-{suffix}"
-            suffix += 1
         return dest
 
     def _ensure_real_directory(self, path: Path) -> None:

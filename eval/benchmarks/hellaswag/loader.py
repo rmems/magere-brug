@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from benchmarks.dataset_jsonl import canonical_record
+from benchmarks.dataset_jsonl import canonical_record, parse_answer_index
 from benchmarks.dataset_support import (
     MappedDatasetLoader,
     apply_resolved_split,
@@ -48,7 +48,7 @@ def map_hellaswag_row(row: dict[str, Any]) -> DatasetRecord | None:
     return DatasetRecord(
         prompt=prompt,
         choices=choices,
-        answer_index=int(label),
+        answer_index=parse_answer_index(label),
     )
 
 

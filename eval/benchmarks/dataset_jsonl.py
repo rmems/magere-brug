@@ -12,7 +12,7 @@ from benchmarks.dataset_types import DatasetRecord
 RowMapper = Callable[[dict[str, Any]], DatasetRecord | None]
 
 
-def _parse_answer_index(answer_index: Any) -> int:
+def parse_answer_index(answer_index: Any) -> int:
     if isinstance(answer_index, bool) or not isinstance(answer_index, (int, str)):
         raise ValueError("answer_index must be an integer or integer string")
     try:
@@ -37,7 +37,7 @@ def canonical_record(row: dict[str, Any]) -> DatasetRecord | None:
         choices = _parse_choices(choices)
     answer_index = row.get("answer_index")
     if answer_index is not None:
-        answer_index = _parse_answer_index(answer_index)
+        answer_index = parse_answer_index(answer_index)
     reference = row.get("reference")
     return DatasetRecord(
         prompt=str(row["prompt"]),

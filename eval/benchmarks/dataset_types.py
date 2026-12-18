@@ -138,6 +138,7 @@ class CatalogEntry:
     min_samples: int = 1
     aliases: tuple[str, ...] = ()
     mapper_version: str = "1"
+    default_revision: str | None = None
 
 
 def validate_dataset_record(

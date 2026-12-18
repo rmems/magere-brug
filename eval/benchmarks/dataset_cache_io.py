@@ -55,7 +55,7 @@ def open_nofollow(path: Path, flags: int, mode: int = 0o644) -> int:
 
 def write_bytes_nofollow(path: Path, payload: bytes) -> None:
     try:
-        fd = open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+        fd = open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     except OSError as exc:
         raise CacheValidationError(
             f"cannot write {path}: {exc}",

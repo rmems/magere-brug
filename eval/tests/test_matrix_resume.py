@@ -111,6 +111,8 @@ def test_journal_cell_uses_language_model_corpus_scoring(monkeypatch) -> None:
     )
 
     assert adapter.calls == ["first \nsecond"]
+    metrics = payload["metrics"]
+    assert metrics["latency_ms"] == pytest.approx(1000 / metrics["throughput"])
     assert payload["metrics"]["accuracy"] is None
     assert payload["metrics"]["perplexity"] == pytest.approx(2.718281828459045)
 
@@ -245,6 +247,12 @@ def test_interrupt_at_documented_commit_points(
             ),
         )
     assert info.value.point is point
+    current = output / definition.name / "cells" / cell_id / "result.json"
+    if point is CommitPoint.RESULT_COMMIT:
+        assert not current.exists()
+        assert not list(current.parent.iterdir())
+    if state is CellState.SUCCEEDED:
+        assert current.is_file()
 
     resumed = run_matrix(config_path, output)
     assert len(resumed.aggregate["cells"]) == 1
@@ -454,6 +462,22 @@ def test_skip_does_not_load_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("benchmarks.matrix_session.default_dataset_registry", boom)
     second = run_matrix(config_path, output)
     assert all(status.state is CellState.SKIPPED for status in second.statuses.values())
+
+
+def test_invalidation_error_fails_only_the_affected_cell(tmp_path: Path) -> None:
+    config = write_matrix_config(tmp_path)
+    output = tmp_path / "out"
+    first = run_matrix(config, output)
+    damaged, other = (cell.cell_id() for cell in first.definition.cells)
+    artifact = Path(first.statuses[damaged].artifact_path)
+    artifact.unlink()
+    artifact.mkdir()
+    resumed = run_matrix(config, output)
+    assert artifact.is_dir()
+    assert resumed.statuses[damaged].state is CellState.FAILED
+    assert resumed.statuses[damaged].artifact_path is None
+    assert resumed.statuses[other].state is CellState.SKIPPED
+    assert json.loads(resumed.aggregate_path.read_bytes())["cells"][0]["disposition"] == "failed"
 
 
 def test_failed_retry_removes_only_the_invalidated_result(tmp_path: Path) -> None:

@@ -63,10 +63,10 @@ class MetricsAccumulator:
         *,
         language_modeling: bool = False,
     ) -> None:
-        self._total += 1
         if language_modeling:
-            self._add_language_model(prediction)
+            self.add_corpus(prediction, 1)
             return
+        self._total += 1
         self._token_count += prediction.tokens
 
         expected = record.answer_index if record.is_multiple_choice else record.reference
@@ -76,7 +76,8 @@ class MetricsAccumulator:
         if prediction.output == expected:
             self._correct += 1
 
-    def _add_language_model(self, prediction: Prediction) -> None:
+    def add_corpus(self, prediction: Prediction, document_count: int) -> None:
+        self._total += document_count
         values = prediction.token_logprobs or ()
         self._lm_logprob_sum += sum(values)
         self._lm_tokens += len(values)

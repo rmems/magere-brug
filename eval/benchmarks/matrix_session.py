@@ -6,7 +6,8 @@ import hashlib
 import json
 import os
 import random
-import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Never
@@ -14,7 +15,7 @@ from typing import Any, Mapping, Never
 from benchmarks.dataset_support import is_language_modeling
 from benchmarks.datasets import DatasetSpec, LoadedDataset, default_dataset_registry
 from benchmarks.journal import CellState, CommitPoint, JOURNAL_SCHEMA, ResumeJournal
-from benchmarks.jsonio import ensure_dir, json_safe
+from magere_eval.jsonio import json_safe, staged_file
 from benchmarks.matrix import (
     CellIdentity,
     IncompatibleMatrixError,
@@ -79,18 +80,19 @@ def _file_checksum(path: Path) -> str:
     return sha256_hex(path.read_bytes())
 
 
+@contextmanager
+def _staged_json(path: Path, payload: Mapping[str, Any]) -> Iterator[Path]:
+    with staged_file(path.parent) as tmp:
+        json.dump(json_safe(dict(payload)), tmp, indent=2, sort_keys=True, allow_nan=False)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        tmp.close()
+        yield Path(tmp.name)
+
+
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
-    ensure_dir(path.parent)
-    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
-    try:
-        with tmp:
-            json.dump(json_safe(dict(payload)), tmp, indent=2, sort_keys=True, allow_nan=False)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp.name, path)
-    except BaseException:
-        Path(tmp.name).unlink(missing_ok=True)
-        raise
+    with _staged_json(path, payload) as staged:
+        os.replace(staged, path)
 
 
 def artifact_is_valid(status: CellStatus, output_dir: Path) -> bool:
@@ -152,7 +154,7 @@ def execute_cell(
     language_modeling = is_language_modeling(dataset)
     if language_modeling and dataset.records:
         prediction = language_model_corpus_prediction(adapter, dataset.records)
-        accumulator.add(dataset.records[0], prediction, language_modeling=True)
+        accumulator.add_corpus(prediction, len(dataset.records))
     else:
         for record in dataset.records:
             prediction = adapter.predict(record, rng)
@@ -314,8 +316,9 @@ def _succeed_cell(
     attempt: int,
     artifact: Path,
     digest: str | None,
+    staged: Path,
 ) -> None:
-    checksum = _file_checksum(artifact)
+    checksum = _file_checksum(staged)
     ts = ctx.hooks.clock()
     ctx.journal.append(
         transition_record(
@@ -331,6 +334,8 @@ def _succeed_cell(
             ),
         )
     )
+    # Readers only see committed results. A crash before rename forces a retry on resume.
+    os.replace(staged, artifact)
     ctx.hooks.on_commit(CommitPoint.JOURNAL_WRITE, identity.cell_id(), CellState.SUCCEEDED)
     apply_transition(
         status,
@@ -355,17 +360,12 @@ def _run_cell(
     cell_id = identity.cell_id()
     attempt = status.attempt + 1
     artifact = cell_artifact_path(ctx.matrix_dir, cell_id)
-    # A failed or interrupted retry must not leave its predecessor as current evidence.
-    artifact.unlink(missing_ok=True)
-    ts = ctx.hooks.clock()
-    ctx.journal.append(transition_record(identity, CellState.RUNNING, attempt, ts))
-    ctx.hooks.on_commit(CommitPoint.JOURNAL_WRITE, cell_id, CellState.RUNNING)
-    status.state = CellState.RUNNING
-    status.attempt = attempt
-    status.started_at = ts
-    status.finished_at = None
-    status.error = None
+    running = transition_record(identity, CellState.RUNNING, attempt, ctx.hooks.clock())
+    ctx.journal.append(running)
+    apply_transition(status, running)
     try:
+        artifact.unlink(missing_ok=True)
+        ctx.hooks.on_commit(CommitPoint.JOURNAL_WRITE, cell_id, CellState.RUNNING)
         if cell_id in ctx.hooks.fail_cell_ids or attempt == ctx.hooks.fail_on_attempt.get(cell_id):
             raise RuntimeError("injected cell failure")
         dataset, digest = _dataset_for(identity, loaded, ctx.config_dir)
@@ -382,9 +382,9 @@ def _run_cell(
             )
         elif inputs_checksum(identity.dataset) != digest:
             raise MatrixError("dataset changed during evaluation")
-        _atomic_write_json(artifact, payload)
-        ctx.hooks.on_commit(CommitPoint.RESULT_COMMIT, cell_id)
-        _succeed_cell(ctx, identity, status, attempt, artifact, digest)
+        with _staged_json(artifact, payload) as staged:
+            ctx.hooks.on_commit(CommitPoint.RESULT_COMMIT, cell_id)
+            _succeed_cell(ctx, identity, status, attempt, artifact, digest, staged)
     except SimulatedInterrupt:
         raise
     except Exception as exc:

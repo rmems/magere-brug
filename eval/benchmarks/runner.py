@@ -379,7 +379,7 @@ def _evaluate_dataset(
     language_modeling = _language_modeling(dataset)
     if language_modeling and dataset.records:
         prediction = language_model_corpus_prediction(adapter, dataset.records)
-        accumulator.add(dataset.records[0], prediction, language_modeling=True)
+        accumulator.add_corpus(prediction, len(dataset.records))
     for index, record in enumerate(dataset.records):
         if language_modeling:
             continue

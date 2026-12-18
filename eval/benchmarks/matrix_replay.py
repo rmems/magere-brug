@@ -91,7 +91,7 @@ def apply_transition(status: CellStatus, record: Mapping[str, Any]) -> None:
     _copy_present(status, record, "fingerprint")
     _copy_present(status, record, "artifact_path")
     _copy_present(status, record, "inputs_checksum")
-    if state is CellState.FAILED:
+    if state in {CellState.RUNNING, CellState.FAILED}:
         status.artifact_checksum = None
         status.artifact_path = None
         status.inputs_checksum = None

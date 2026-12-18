@@ -464,6 +464,26 @@ def test_skip_does_not_load_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert all(status.state is CellState.SKIPPED for status in second.statuses.values())
 
 
+def test_unreadable_result_retries_only_that_cell(tmp_path: Path, monkeypatch) -> None:
+    from benchmarks import matrix_session
+
+    config = write_matrix_config(tmp_path)
+    output = tmp_path / "out"
+    first = run_matrix(config, output)
+    affected, other = (cell.cell_id() for cell in first.definition.cells)
+    original = matrix_session._file_checksum
+
+    def unreadable(path):
+        if path == Path(first.statuses[affected].artifact_path):
+            raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(matrix_session, "_file_checksum", unreadable)
+    resumed = run_matrix(config, output)
+    assert resumed.statuses[affected].state is CellState.SUCCEEDED
+    assert resumed.statuses[other].state is CellState.SKIPPED
+
+
 def test_invalidation_error_fails_only_the_affected_cell(tmp_path: Path) -> None:
     config = write_matrix_config(tmp_path)
     output = tmp_path / "out"

@@ -213,6 +213,18 @@ def test_resume_requires_requested_reports_and_a_safe_run_id(tmp_path) -> None:
     assert len(list((out / "cells").glob("*/csv/*.csv"))) == len(matrix.cells)
 
 
+@pytest.mark.parametrize("fmt", ["json", "csv"])
+def test_resume_recomputes_a_truncated_cell_report(tmp_path, fmt) -> None:
+    matrix = load_experiment_matrix(mini_config(tmp_path, quantization=["fp16"]))
+    out = tmp_path / "reports"
+    first = make_runner(matrix, out, formats=[fmt]).run().cells[0]
+    folder = out / "cells" / first["cell_id"] / fmt
+    (folder / f"{first['run_id']}.{fmt}").write_bytes(b"truncated")
+    second = make_runner(matrix, out, formats=[fmt]).run().cells[0]
+    assert second["status"] == "completed" and second["run_id"] != first["run_id"]
+    assert make_runner(matrix, out, formats=[fmt]).run().cells[0]["run_id"] == second["run_id"]
+
+
 def test_journal_rejects_changed_bytes_during_scoring(tmp_path, monkeypatch) -> None:
     from benchmarks.matrix_runner import run_matrix
     from tests.journal_fixtures import write_matrix_config

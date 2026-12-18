@@ -108,9 +108,14 @@ def artifact_is_valid(status: CellStatus, output_dir: Path) -> bool:
     if status.inputs_checksum != inputs_checksum(status.identity.dataset):
         return False
     path = cell_artifact_path(output_dir, status.identity.cell_id())
-    if not path.is_file(follow_symlinks=False):
+    return _matches_result(path, status.artifact_checksum)
+
+
+def _matches_result(path: Path, expected: str) -> bool:
+    try:
+        return path.is_file(follow_symlinks=False) and _file_checksum(path) == expected
+    except OSError:
         return False
-    return _file_checksum(path) == status.artifact_checksum
 
 
 def decide_action(status: CellStatus, policy: RetryPolicy, output_dir: Path) -> Action:

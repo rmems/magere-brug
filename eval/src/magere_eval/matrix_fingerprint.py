@@ -68,7 +68,7 @@ def compatibility_warnings(cells: Sequence[MatrixCellResult]) -> list[str]:
     if len(groups) > 1:
         return _drift_warnings(groups, len(cells))
     repo = cells[0].fingerprint.repository
-    if repo.dirty and repo.worktree_digest is None:
+    if repo.dirty is None or (repo.dirty and repo.worktree_digest is None):
         return ["WARNING: worktree contents are unverifiable. Runs will not be pooled as comparable."]
     return []
 

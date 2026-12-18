@@ -141,7 +141,12 @@ def test_family_reports_preserve_mixed_execution_kinds_on_resume(tmp_path: Path)
     for run_id in ("first", "resumed"):
         make_runner(matrix, tmp_path, executor=executor, run_id=run_id).run()
         payload = json.loads((tmp_path / "json" / f"{run_id}.matrix.json").read_bytes())
-        assert payload["by_family"][0]["execution_kinds"] == ["measured", "mock"]
+        family = payload["by_family"][0]
+        assert family["execution_kinds"] == ["measured", "mock"]
+        assert all(value is None for key, value in family.items() if key.startswith("mean_"))
+        measured = next(row for row in payload["cells"] if row["execution_kind"] == "measured")
+        comparisons = ("relative_accuracy_drop", "throughput_gain", "vram_savings", "compression_ratio")
+        assert all(measured[key] is None for key in comparisons)
         with (tmp_path / "csv" / f"{run_id}.matrix-family.csv").open(newline="") as handle:
             assert next(csv.DictReader(handle))["execution_kinds"] == "measured,mock"
     assert len(executor.calls) == 2

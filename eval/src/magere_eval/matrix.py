@@ -80,6 +80,7 @@ class CellOutcome:
     bits: int | None
     error: str | None = None
     execution_kind: str | None = None
+    report_checksums: dict[str, str] | None = None
 
     @staticmethod
     def failed(cell: MatrixCell, error: str) -> CellOutcome:
@@ -317,20 +318,24 @@ def comparison_metrics(
     """Compare a cell against the same model+dataset at the baseline quantization."""
     if baseline is None or baseline.status is not CellStatus.COMPLETED:
         return ComparisonMetrics(None, None, None, None)
-    if treatment.status is not CellStatus.COMPLETED:
+    if treatment.status is not CellStatus.COMPLETED or treatment.execution_kind != baseline.execution_kind:
         return ComparisonMetrics(None, None, None, None)
     if treatment.cell.quantization == baseline.cell.quantization:
-        return ComparisonMetrics(
-            relative_accuracy_drop=0.0 if baseline.accuracy is not None else None,
-            compression_ratio=1.0,
-            throughput_gain=1.0 if baseline.throughput is not None else None,
-            vram_savings=0.0 if baseline.vram_gb is not None else None,
-        )
+        return _baseline_metrics(baseline)
     return ComparisonMetrics(
         relative_accuracy_drop=relative_drop(baseline.accuracy, treatment.accuracy),
         compression_ratio=ratio(_as_float(baseline.bits), _as_float(treatment.bits)),
         throughput_gain=ratio(treatment.throughput, baseline.throughput),
         vram_savings=relative_drop(baseline.vram_gb, treatment.vram_gb),
+    )
+
+
+def _baseline_metrics(baseline: CellOutcome) -> ComparisonMetrics:
+    return ComparisonMetrics(
+        relative_accuracy_drop=0.0 if baseline.accuracy is not None else None,
+        compression_ratio=1.0,
+        throughput_gain=1.0 if baseline.throughput is not None else None,
+        vram_savings=0.0 if baseline.vram_gb is not None else None,
     )
 
 
@@ -396,19 +401,20 @@ def _family_summary(
     items: list[dict[str, Any]],
     baseline_quantization: str,
 ) -> dict[str, Any]:
-    compared = _non_baseline_rows(items, baseline_quantization)
     kinds = {
         row.get("execution_kind") or ("mock" if row.get("backend") == "mock" else "unknown")
         for row in items
     }
+    pooled = items if len(kinds) == 1 else []
+    compared = _non_baseline_rows(pooled, baseline_quantization)
     return {
         "family": family,
         "execution_kinds": sorted(kinds),
         "cell_count": len(items),
         "model_count": len({row["model"] for row in items}),
-        "mean_accuracy": _column_mean(items, "accuracy"),
-        "mean_throughput": _column_mean(items, "throughput"),
-        "mean_vram_gb": _column_mean(items, "vram_gb"),
+        "mean_accuracy": _column_mean(pooled, "accuracy"),
+        "mean_throughput": _column_mean(pooled, "throughput"),
+        "mean_vram_gb": _column_mean(pooled, "vram_gb"),
         "mean_relative_accuracy_drop": _column_mean(compared, "relative_accuracy_drop"),
         "mean_compression_ratio": _column_mean(compared, "compression_ratio"),
         "mean_throughput_gain": _column_mean(compared, "throughput_gain"),
@@ -433,6 +439,7 @@ def outcome_to_progress(outcome: CellOutcome) -> dict[str, Any]:
         "status": outcome.status.value,
         "run_id": outcome.run_id,
         "execution_kind": outcome.execution_kind,
+        "report_checksums": outcome.report_checksums,
         "accuracy": outcome.accuracy,
         "perplexity": outcome.perplexity,
         "throughput": outcome.throughput,
@@ -450,6 +457,7 @@ def outcome_from_progress(cell: MatrixCell, stored: dict[str, Any]) -> CellOutco
         status=status,
         run_id=_optional_str(stored.get("run_id")),
         execution_kind=_optional_str(stored.get("execution_kind")),
+        report_checksums=stored.get("report_checksums"),
         accuracy=_as_float(stored.get("accuracy")),
         perplexity=_as_float(stored.get("perplexity")),
         throughput=_as_float(stored.get("throughput")),

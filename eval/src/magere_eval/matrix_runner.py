@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import time
@@ -56,6 +57,14 @@ class CellExecutor(Protocol):
         ...
 
 
+def _report_digest(folder: Path, fmt: str, run_id: str) -> str:
+    path = folder / fmt / f"{run_id}.{fmt}"
+    if not path.is_file(follow_symlinks=False):
+        raise OSError(f"missing or invalid cell report {path}")
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 class BenchmarkCellExecutor:
     """Invoke the existing benchmark runner for one matrix cell."""
 
@@ -101,6 +110,7 @@ class BenchmarkCellExecutor:
             cell=cell,
             status=CellStatus.COMPLETED,
             run_id=metadata.run_id,
+            report_checksums={fmt: _report_digest(output_dir, fmt, metadata.run_id) for fmt in formats},
             execution_kind=result.execution_kind,
             accuracy=metrics.accuracy,
             perplexity=metrics.perplexity,
@@ -197,7 +207,13 @@ class MatrixRunner:
             return False
         run_id = validate_run_id(outcome.run_id, MatrixError)
         folder = self.output_dir / "cells" / outcome.cell.cell_id
-        return all((folder / fmt / f"{run_id}.{fmt}").is_file() for fmt in self._cell_formats())
+        checksums = outcome.report_checksums
+        if not isinstance(checksums, dict):
+            return False
+        try:
+            return all(_report_digest(folder, fmt, run_id) == checksums.get(fmt) for fmt in self._cell_formats())
+        except OSError:
+            return False
 
     def _cell_formats(self) -> list[str]:
         return [fmt for fmt in self.formats if fmt != "markdown"] or ["json"]

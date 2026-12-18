@@ -265,6 +265,42 @@ def test_no_publication_without_a_commit_or_safe_cache_path(tmp_path, monkeypatc
     assert not list(tmp_path.iterdir())
 
 
+def test_same_task_and_display_name_do_not_share_different_row_mappers(tmp_path, monkeypatch) -> None:
+    spec = DatasetSpec("toy", hf_id="owner/toy", cache_dir=str(tmp_path),
+                       revision="d" * 40, split="validation")
+    monkeypatch.setattr(dataset_mapped_cache, "_load_hf_rows", lambda *_: [{}])
+
+    def load(name):
+        return _load_hf_or_fallback(
+            replace(spec, source=name), catalog_entry(name), None,
+            lambda row: DatasetRecord(name, choices=["a", "b"], answer_index=1),
+        )[0][0].prompt
+
+    assert load("piqa") == "piqa"
+    assert load("hellaswag") == "hellaswag"
+
+
+def test_mapped_publication_never_writes_through_a_derived_name(tmp_path, monkeypatch) -> None:
+    cache = dataset_mapped_cache
+    spec = MappedHfSpec("toy", "owner/toy", None, "test", cache_dir=tmp_path, revision="a" * 40)
+    path = cache.normalized_cache_path(spec)
+    target = tmp_path / "other"
+    target.write_bytes(b"preserve")
+    original = DatasetRecord.to_payload
+
+    def during_serialization(self):
+        for temp in path.parent.glob("*.jsonl"):
+            cache.cache_sidecar_path(temp).symlink_to(target)
+        return original(self)
+
+    monkeypatch.setattr(DatasetRecord, "to_payload", during_serialization)
+    rows = [DatasetRecord("first", "answer")]
+    saved = cache._persist_mapped_cache(path, rows, spec, spec.revision)
+    assert target.read_bytes() == b"preserve"
+    metadata = json.loads(cache.cache_sidecar_path(path).read_bytes())
+    assert metadata["content_sha256"] == cache.jsonl_content_digest(saved)
+
+
 def test_interrupted_mapped_refresh_keeps_the_previous_generation(tmp_path, monkeypatch) -> None:
     cache = dataset_mapped_cache
     spec = MappedHfSpec("toy", "owner/toy", None, "test", cache_dir=tmp_path, revision="a" * 40)

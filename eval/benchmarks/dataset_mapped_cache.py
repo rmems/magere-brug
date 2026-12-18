@@ -6,11 +6,10 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from benchmarks.dataset_cache_models import CacheValidationError
 from benchmarks.dataset_hf_pin import (
@@ -26,6 +25,7 @@ from benchmarks.dataset_jsonl import (
 )
 from benchmarks.dataset_types import DatasetRecord, DatasetSpec, TaskKind
 from benchmarks.dataset_validation import validate_record
+from magere_eval.jsonio import atomic_writer, staged_file
 
 try:
     from datasets import load_dataset as hf_load_dataset
@@ -57,31 +57,33 @@ class MappedHfSpec:
     cache_dir: Path | None = None
     mapper_version: str = "1"
     task: TaskKind = TaskKind.GENERIC
+    mapper_name: str | None = None
 
 
 def write_normalized_jsonl(path: Path, records: list[DatasetRecord]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as handle:
-        for record in records:
-            handle.write(json.dumps(record.to_payload(), ensure_ascii=False))
-            handle.write("\n")
+    with atomic_writer(path, binary=True) as handle:
+        _write_records(handle, records)
+
+
+def _write_records(handle: BinaryIO, records: list[DatasetRecord]) -> str:
+    digest = hashlib.sha256()
+    for record in records:
+        line = (json.dumps(record.to_payload(), ensure_ascii=False) + "\n").encode("utf-8")
+        handle.write(line)
+        digest.update(line)
+    return digest.hexdigest()
 
 
 def cache_key_digest(
     spec: MappedHfSpec, schema: str = NORMALIZED_CACHE_SCHEMA
 ) -> str:
-    key = json.dumps(
-        [
-            schema,
-            spec.hf_id,
-            spec.hf_subset,
-            spec.split,
-            spec.revision,
-            spec.mapper_version,
-            spec.task.value,
-        ]
-    )
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+    parts = [
+        schema, spec.hf_id, spec.hf_subset, spec.split, spec.revision,
+        spec.mapper_version, spec.task.value,
+    ]
+    if spec.mapper_name is not None and schema != _PRE_RENAME_CACHE_SCHEMA:
+        parts.append(spec.mapper_name)
+    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 
 def normalized_cache_path(spec: MappedHfSpec) -> Path:
@@ -114,10 +116,9 @@ def write_cache_sidecar(
     row_count: int,
     resolved_revision: str | None,
 ) -> None:
-    payload = _sidecar_payload(jsonl_path, spec, row_count, resolved_revision)
-    cache_sidecar_path(jsonl_path).write_text(
-        json.dumps(payload, sort_keys=True), encoding="utf-8"
-    )
+    payload = _sidecar_payload(jsonl_content_digest(jsonl_path), spec, row_count, resolved_revision)
+    with atomic_writer(cache_sidecar_path(jsonl_path)) as handle:
+        json.dump(payload, handle, sort_keys=True)
 
 
 def read_validated_cache(
@@ -190,13 +191,13 @@ def _incompatible_cache_error(spec: MappedHfSpec, legacy: Path) -> CacheValidati
 
 
 def _sidecar_payload(
-    jsonl_path: Path,
+    digest: str,
     spec: MappedHfSpec,
     row_count: int,
     resolved_revision: str | None,
 ) -> dict[str, Any]:
     payload = _identity_fields(spec)
-    payload["content_sha256"] = jsonl_content_digest(jsonl_path)
+    payload["content_sha256"] = digest
     payload["row_count"] = row_count
     payload["resolved_revision"] = resolved_revision
     payload["source_uri"] = _source_uri(spec, resolved_revision)
@@ -211,6 +212,7 @@ def _identity_fields(spec: MappedHfSpec) -> dict[str, Any]:
         "hf_subset": spec.hf_subset,
         "split": spec.split,
         "revision": spec.revision,
+        "mapper_name": spec.mapper_name,
         "mapper_version": spec.mapper_version,
         "task": spec.task.value,
         "digest": cache_key_digest(spec),
@@ -436,13 +438,6 @@ def _map_hf_split(
     return mapped, skipped
 
 
-def _temporary_jsonl(directory: Path) -> Path:
-    with tempfile.NamedTemporaryFile(
-        dir=directory, suffix=".jsonl", delete=False
-    ) as handle:
-        return Path(handle.name)
-
-
 def _persist_mapped_cache(
     path: Path,
     records: list[DatasetRecord],
@@ -450,21 +445,16 @@ def _persist_mapped_cache(
     resolved_revision: str,
 ) -> Path:
     # Publish the pointer last. Concurrent readers keep their immutable rows.
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = _temporary_jsonl(path.parent)
-    temporary_sidecar = cache_sidecar_path(temporary_path)
-    try:
-        write_normalized_jsonl(temporary_path, records)
-        payload = _sidecar_payload(temporary_path, spec, len(records), resolved_revision)
+    with staged_file(path.parent, binary=True) as rows:
+        digest = _write_records(rows, records)
+        rows.close()
+        payload = _sidecar_payload(digest, spec, len(records), resolved_revision)
         payload["content_addressed"] = True
         generation = _generation_path(path, payload)
-        temporary_sidecar.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        os.replace(temporary_path, generation)
-        os.replace(temporary_sidecar, cache_sidecar_path(path))
-        return generation
-    finally:
-        temporary_path.unlink(missing_ok=True)
-        temporary_sidecar.unlink(missing_ok=True)
+        with atomic_writer(cache_sidecar_path(path)) as metadata:
+            json.dump(payload, metadata, sort_keys=True)
+            os.replace(rows.name, generation)
+    return generation
 
 
 def _stored_revision(revision: str | None) -> str | None:

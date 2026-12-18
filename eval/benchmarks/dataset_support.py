@@ -351,6 +351,7 @@ def _load_hf_or_fallback(
                 revision=_catalog_revision(spec, entry),
                 max_samples=spec.max_samples,
                 cache_dir=cache_dir,
+                mapper_name=entry.name if entry is not None else None,
                 mapper_version=_mapper_version(entry),
                 task=entry.task if entry is not None else TaskKind.GENERIC,
             ),

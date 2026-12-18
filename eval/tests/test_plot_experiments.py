@@ -142,11 +142,41 @@ def test_declared_gap_stays_with_its_observation_context(tmp_path):
         for block in (0, 2)
     ])
     raw["run"].update(blocks=[0, 1, 2], arms=["expert_only"])
+    raw["results"][0]["seed"] = None  # Same context as the omitted seed at block 2.
     _, payload = report(_write_raw(tmp_path, "gap.json", raw), tmp_path)
     cohort, = payload["cohorts"]
     route = next(m for m in cohort["metrics"] if m["name"] == "route_top1_agreement")
     values = {o["block_index"]: o["value"] for o in route["observations"]}
     assert values == {0: 0.4, 1: None, 2: 0.4}
+
+
+def _sample_gap_fixture(other_samples):
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    chain = raw["chain"]
+    chain["blocks"] = [0, 1, 2]
+    chain["per_block"][1]["block"] = 2
+    for block in chain["per_block"]:
+        for arm in ("fp16_control", "expert_only"):
+            block[arm]["sample_ids"] = ["shared"]
+    if other_samples:
+        point = {"sample_ids": ["other"], "router_top1_agreement": 0.25}
+        chain["per_block"].append({"block": 1, "expert_only": point, "fp16_control": point})
+    return raw
+
+
+@pytest.mark.parametrize("normalized", [False, True])
+@pytest.mark.parametrize("other_samples", [False, True])
+def test_plot_gap_is_specific_to_the_arm_and_its_samples(tmp_path, normalized, other_samples):
+    path = _write_raw(tmp_path, "gap.json", _sample_gap_fixture(other_samples))
+    if normalized:
+        path = _write_raw(tmp_path, "import.json", import_experiment(path).to_payload())
+    _, payload = report(path, tmp_path)
+    by_sample = {tuple(c["context"]["sample_ids"]): c for c in payload["cohorts"]}
+    assert len(payload["cohorts"]) == (2 if other_samples else 1)
+    shared = {"cohorts": [by_sample[("shared",)]]}
+    for arm in ("fp16_control", "expert_only"):
+        points = [_block_observation(shared, "route_top1_agreement", arm, block) for block in range(3)]
+        assert [point["status"] for point in points] == ["ok", "missing", "ok"]
 
 
 def test_plot_rejects_conflicting_schema_before_assigning_units(tmp_path):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ def normalized_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
         if row.get("schema", raw["run"]["schema"]) != raw["run"]["schema"]:
             raise ValueError(f"{path}: results[{index}] schema differs from run schema")
         normalized = {"schema": raw["run"]["schema"], **row}
+        normalized.setdefault("source_path", str(path))
         normalized.update(sample_selection(ValueError, raw, raw["run"], row))
         if isinstance(raw.get("provenance"), dict):
             restore_identity(normalized, raw["provenance"])
@@ -52,7 +54,7 @@ def _with_declared_gaps(run: dict[str, Any], rows: list[dict[str, Any]]) -> list
     if not isinstance(blocks, list) or not all(is_nonnegative_int(b) for b in blocks):
         raise ValueError("run.blocks must contain nonnegative integers")
     _require_arms(arms)
-    return _pad_rows(rows, blocks, arms)
+    return pad_rows(rows, blocks, arms)
 
 
 def _require_arms(arms: Any) -> None:
@@ -60,24 +62,38 @@ def _require_arms(arms: Any) -> None:
         raise ValueError("run.arms must contain nonempty names")
 
 
-def _pad_rows(rows: list[dict[str, Any]], blocks: list[int], arms: list[str]) -> list[dict[str, Any]]:
-    present = {(r.get("block_index"), r["arm"]) for r in rows}
+def pad_rows(rows: list[dict[str, Any]], blocks: list[int], arms: list[str]) -> list[dict[str, Any]]:
+    """Only an observation in the same series and cohort can fill a declared gap."""
     padded = list(rows)
     for arm in dict.fromkeys(arms):
-        missing = [block for block in dict.fromkeys(blocks) if (block, arm) not in present]
-        if missing:
-            context = _gap_context(rows, arm)
-            padded.extend({**context, "block_index": block, "arm": arm} for block in missing)
+        for context, present in _arm_contexts(rows, arm):
+            padded.extend(
+                {**context, "block_index": block, "arm": arm}
+                for block in dict.fromkeys(blocks) if block not in present
+            )
     return padded
 
 
-def _gap_context(rows: list[dict[str, Any]], arm: str) -> dict[str, Any]:
+def _arm_contexts(
+    rows: list[dict[str, Any]], arm: str
+) -> list[tuple[dict[str, Any], set[int]]]:
     candidates = [row for row in rows if row["arm"] == arm] or rows
-    keys = {"model_family", "tokens", "seed", "source_path", "context", *CONTEXT_KEYS}
-    contexts = [{k: row[k] for k in keys.intersection(row)} for row in candidates]
-    if any(context != contexts[0] for context in contexts[1:]):
-        raise ValueError(f"ambiguous context for missing blocks of {arm}")
-    return contexts[0]
+    groups: dict[str, tuple[dict[str, Any], set[int]]] = {}
+    for row in candidates:
+        context = _gap_context(row)
+        key = json.dumps(context, sort_keys=True)
+        _, present = groups.setdefault(key, (context, set()))
+        if row["arm"] == arm and row.get("block_index") is not None:
+            present.add(row["block_index"])
+    return list(groups.values())
+
+
+def _gap_context(row: dict[str, Any]) -> dict[str, Any]:
+    # Match the plot reader's treatment of absent and explicitly null legacy fields.
+    fields = ("model_family", "tokens", "seed", "schema", "source_path", "context")
+    context = {key: row.get(key) for key in fields}
+    context.update({key: row[key] for key in CONTEXT_KEYS if key in row})
+    return context
 
 
 def require_legacy_metadata(raw: dict[str, Any]) -> None:

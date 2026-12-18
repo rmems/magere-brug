@@ -11,6 +11,7 @@ from magere_eval.experiment_import import (
     import_multiblock_metrics,
     import_route_preservation,
 )
+from magere_eval.legacy_rows import pad_rows
 from magere_eval.legacy_schema import ARMS, RAW_METRIC_KEYS
 from magere_eval.legacy_values import multiblock_layout, require_finite_metric
 
@@ -51,9 +52,14 @@ def _multiblock_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
         {**raw, "chain": {**chain, "per_block": padded}},
         source_path=str(path),
     )
-    rows = [row.to_report_row() for row in imported.rows]
-    _apply_declared_statuses(rows, by_block)
-    return rows
+    # Synthetic arms used for parsing lack the surrounding observations' sample IDs.
+    observed = [
+        row.to_report_row() for row in imported.rows
+        if by_block.get(row.block_index, {}).get(row.arm) is not None
+    ]
+    if not observed:
+        return [row.to_report_row() for row in imported.rows]
+    return pad_rows(observed, blocks, list(ARMS))
 
 
 def _padded_blocks(
@@ -87,12 +93,3 @@ def _reject_bad_arm_metrics(metrics: dict[str, Any], arm: str) -> None:
     for key in RAW_METRIC_KEYS:
         if key in metrics and metrics[key] is not None:
             require_finite_metric(metrics[key], f"{arm}.{key}")
-
-
-def _apply_declared_statuses(
-    rows: list[dict[str, Any]], by_block: dict[int, dict[str, Any]]
-) -> None:
-    for row in rows:
-        declared = by_block.get(row["block_index"], {}).get(row["arm"], {})
-        if isinstance(declared, dict) and "status" in declared:
-            row["status"] = declared["status"]

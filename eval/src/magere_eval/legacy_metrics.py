@@ -47,7 +47,8 @@ def _series(row: dict[str, Any]) -> str:
 
 def _seed_policy(row: dict[str, Any]) -> str:
     # Tokens are not independent sample or seed counts.
-    return f"single imported observation; seed={row.get('seed', 'unknown')}"
+    seed = row.get("seed")
+    return f"single imported observation; seed={seed if seed is not None else 'unknown'}"
 
 
 def _legacy_context(row: dict[str, Any], raw: dict[str, Any], path: Path) -> dict[str, Any]:

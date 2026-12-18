@@ -35,6 +35,52 @@ def test_load_from_experiment_import_report(tmp_path: Path) -> None:
     assert len(rows) == 4
 
 
+@pytest.mark.parametrize("scope", ["run", "rows", "both", "mismatch", "null", "version"])
+def test_rejects_invalid_normalized_schemas(tmp_path: Path, scope: str) -> None:
+    report = import_experiment(FIXTURES / "multiblock_metrics.sample.json").to_payload()
+    unsupported = "magere_eval.multiblock_metrics.v99"
+    if scope in ("run", "both"):
+        report["run"]["schema"] = unsupported
+    if scope in ("rows", "both"):
+        for row in report["results"]:
+            row["schema"] = unsupported
+    if scope == "mismatch":
+        report["results"][0]["schema"] = "magere_eval.route_preservation.v1"
+    if scope == "null":
+        report["results"][0]["schema"] = None
+    if scope == "version":
+        report["schema_version"] = 99
+    path = tmp_path / "import.json"
+    path.write_text(json.dumps(report))
+    with pytest.raises(CompareError, match="schema"):
+        load_experiment_rows([path])
+
+
+@pytest.mark.parametrize("key", ["issue", "experiment_id"])
+@pytest.mark.parametrize("normalized", [False, True])
+def test_cross_file_pairs_respect_declared_experiment_ids(
+    tmp_path: Path, normalized: bool, key: str
+) -> None:
+    paths = []
+    for arm in ("expert_only", "fp16_control"):
+        raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+        raw["model_family"] = "toy"
+        raw["provenance"] = {key: arm}
+        for entry in raw["chain"]["per_block"]:
+            entry.pop("expert_only" if arm == "fp16_control" else "fp16_control")
+        path = tmp_path / f"{arm}.json"
+        path.write_text(json.dumps(raw))
+        if normalized:
+            path.write_text(json.dumps(import_experiment(path).to_payload()))
+        paths.append(path)
+    rows = load_experiment_rows(paths)
+    with pytest.raises(CompareError, match="experiment_id"):
+        build_comparison(rows)
+    for row in rows:
+        row["extra_experiment_id"] = "shared"
+    assert len(build_comparison(rows).by_block) == 2
+
+
 def test_build_comparison_deltas() -> None:
     path = FIXTURES / "multiblock_metrics.sample.json"
     rows = load_experiment_rows([path])

@@ -393,7 +393,7 @@ def _row_from_arm_metrics(
                 metrics.get("block_output_drift_relative_norm")
             ),
             "decision": (ctx.decision or {}).get("decision") if ctx.decision else None,
-            "experiment_id": ctx.provenance.get("issue"),
+            "experiment_id": ctx.provenance.get("issue") or ctx.provenance.get("experiment_id"),
         },
     )
 

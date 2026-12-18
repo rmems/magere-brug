@@ -11,13 +11,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS
 from magere_eval.markdown import markdown_text
 from magere_eval.report_id import validate_run_id
 from magere_eval.experiment_import import (
     PACK_PROVENANCE_FIELDS,
     ExperimentImportError,
+    declared_schema_version,
     import_experiment,
     is_fp_control,
+    is_supported_schema_version,
 )
 
 
@@ -107,18 +110,33 @@ def _normalize_pack_provenance(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _checked_schema(path: Path, data: dict[str, Any], parent: str | None = None) -> str | None:
+    if "schema" not in data:
+        return parent
+    schema = data["schema"]
+    if not isinstance(schema, str) or schema not in EXPERIMENT_SCHEMAS:
+        raise CompareError(f"unsupported experiment schema {schema!r}: {path}")
+    if parent is not None and schema != parent:
+        raise CompareError(f"result schema differs from run schema: {path}")
+    return schema
+
+
 def _rows_from_experiment_import_report(path: Path, raw: dict[str, Any]) -> list[dict[str, Any]]:
     results = raw.get("results")
     if not isinstance(results, list) or not results:
         raise CompareError(f"experiment-import report missing results[]: {path}")
-    run = raw.get("run")
-    schema = run.get("schema") if isinstance(run, dict) else None
+    if not is_supported_schema_version(declared_schema_version(raw)):
+        raise CompareError(f"unsupported experiment schema_version: {path}")
+    run = raw.get("run", {})
+    if not isinstance(run, dict):
+        raise CompareError(f"experiment run must be an object: {path}")
+    schema = _checked_schema(path, run)
     rows = []
     for item in results:
         if isinstance(item, dict):
             row = _normalize_pack_provenance(dict(item))
             row.setdefault("source_path", str(path))
-            row.setdefault("schema", schema)
+            row["schema"] = _checked_schema(path, row, schema)
             rows.append(row)
     if not rows:
         raise CompareError(f"no dict rows in results[]: {path}")
@@ -307,10 +325,19 @@ def _require_matching_context(
             + ", ".join(mismatches)
         )
     cross_file = any(base.get(k) != treat.get(k) for k in ("source_path", "_input_report"))
-    if cross_file and any(
-        base.get(key) is None for key in context_keys
-    ):
-        raise CompareError(f"insufficient comparison context for block={block}")
+    if cross_file:
+        _require_matching_experiment_id(block, base, treat)
+        if any(base.get(key) is None for key in context_keys):
+            raise CompareError(f"insufficient comparison context for block={block}")
+
+
+def _require_matching_experiment_id(
+    block: Any, base: dict[str, Any], treat: dict[str, Any]
+) -> None:
+    left = base.get("extra_experiment_id")
+    right = treat.get("extra_experiment_id")
+    if left is not None and right is not None and left != right:
+        raise CompareError(f"incompatible experiment_id for block={block}")
 
 
 def _sort_key_block_arm(row: dict[str, Any]) -> tuple[Any, ...]:

@@ -243,6 +243,13 @@ class _NativeManifest(BaseModel):
     generated_artifact: _NativeGenerated | None = None
     quantization: _NativeQuantization | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_eval_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict) and {"model_name", "generated_artifacts"}.intersection(data):
+            raise ValueError("ambiguous native and evaluation manifest fields")
+        return data
+
     def to_eval_manifest(self, base: Path) -> ModelManifest:
         if self.metadata.schema_version != 1:
             raise ValueError(f"unsupported Magere-Brug manifest version: {self.metadata.schema_version}")

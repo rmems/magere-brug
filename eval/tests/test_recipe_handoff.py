@@ -103,6 +103,24 @@ def test_native_manifest_cannot_bypass_generated_file_checks_by_adding_model_nam
         load_manifest_from_string(path.read_text())
 
 
+def test_native_and_emitted_manifests_reject_eval_output_lists(tmp_path):
+    for directory in ("manifests", "handoff"):
+        (tmp_path / directory).mkdir()
+    path = tmp_path / "manifests" / "toy-v1.json"
+    handoff = tmp_path / "handoff" / path.name
+    native = _native_manifest("source.gguf")
+    native["generated_artifacts"] = [native.pop("generated_artifact")]
+    _write_json(path, native)
+    _write_json(handoff, {
+        "schema": "magere-brug/quantization-eval-handoff/1",
+        "manifest_ref": "toy-v1", "model_slug": "toy",
+        "emitted_manifest": str(path), "source_manifest": str(path),
+    })
+    for document in (path, handoff):
+        with pytest.raises(ValueError, match="ambiguous"):
+            load_manifest(document)
+
+
 def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
     (tmp_path / "manifests").mkdir()
     (tmp_path / "handoff").mkdir()

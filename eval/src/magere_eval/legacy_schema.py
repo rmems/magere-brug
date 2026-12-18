@@ -21,10 +21,8 @@ _PRERENAME_SCHEMA_VERSION_KEY = "combine_import_schema"
 
 
 def experiment_identity(provenance: dict[str, Any]) -> dict[str, Any]:
-    """Only declared IDs identify trials. An issue is a fallback for older inputs."""
-    issue = provenance.get("issue")
-    trial = provenance.get("experiment_id")
-    return {"experiment_id": trial if trial is not None else issue, "issue": issue}
+    """Keep trial IDs and issue labels independent when pairing observations."""
+    return {key: provenance.get(key) for key in ("experiment_id", "issue")}
 
 
 def is_supported_schema_version(version: object) -> bool:

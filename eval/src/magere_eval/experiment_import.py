@@ -21,7 +21,7 @@ from magere_eval.legacy_schema import (
     SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1, SCHEMA_VERSION_KEYS,
     declared_schema_version, experiment_identity, is_supported_schema_version,
 )
-from magere_eval.legacy_values import is_nonnegative_int, multiblock_layout
+from magere_eval.legacy_values import is_nonnegative_int, multiblock_layout, validate_pairing_context
 from magere_eval.report_id import validate_run_id
 
 
@@ -119,6 +119,7 @@ class ExperimentImportResult:
 
     def to_payload(self, *, run_id: str | None = None) -> dict[str, Any]:
         rid = _default_run_id() if run_id is None else validate_run_id(run_id, ExperimentImportError)
+        trial = self.provenance.get("experiment_id")
         return {
             "run": {
                 "run_id": rid,
@@ -135,7 +136,7 @@ class ExperimentImportResult:
             "benchmark_linkage": {
                 "peira_run_id": rid,
                 "report_path": self.source_path,
-                "experiment_id": experiment_identity(self.provenance)["experiment_id"],
+                "experiment_id": trial if trial is not None else self.provenance.get("issue"),
             },
             "results": [row.to_report_row() for row in self.rows],
         }
@@ -399,13 +400,14 @@ def import_multiblock_metrics(
     arms: tuple[str, ...] = ("expert_only", "fp16_control"),
 ) -> ExperimentImportResult:
     chain = _require_multiblock_chain(raw)
+    validate_pairing_context(chain, ExperimentImportError, "token_seed")
     provenance = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
     decision = raw.get("decision") if isinstance(raw.get("decision"), dict) else None
     ctx = _ImportCtx(
         source_path=source_path,
         model_family=raw.get("model_family"),
-        tokens=_as_int(chain.get("tokens")),
-        seed=_as_int(chain.get("token_seed")),
+        tokens=chain.get("tokens"),
+        seed=chain.get("token_seed"),
         decision=decision,
         provenance=provenance,
         top_k=_as_int(chain.get("top_k")),
@@ -474,8 +476,8 @@ def _route_row(
         scale_source=pack.get("scale_source"),
         artifact_version=_pilot_pack_version(pack),
         sparsity=None,
-        tokens=_as_int(pilot.get("tokens")),
-        seed=_as_int(pilot.get("seed")),
+        tokens=pilot.get("tokens"),
+        seed=pilot.get("seed"),
         label=mode,
         seconds=None,
         pack_basename=str(pack_basename) if pack_basename is not None else None,
@@ -498,6 +500,7 @@ def import_route_preservation(
     summary = raw.get("summary")
     if not isinstance(pilot, dict) or not isinstance(summary, list):
         raise ExperimentImportError("route-preservation report missing pilot/summary")
+    validate_pairing_context(pilot, ExperimentImportError)
     if not is_nonnegative_int(pilot.get("block")):
         raise ExperimentImportError("pilot.block must be a nonnegative integer")
     provenance = dict(raw["provenance"]) if isinstance(raw.get("provenance"), dict) else {}

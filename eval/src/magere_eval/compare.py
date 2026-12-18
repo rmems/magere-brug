@@ -13,7 +13,7 @@ from typing import Any
 
 from magere_eval.legacy_metrics import input_provenance
 from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, SCHEMA_ROUTE_PRESERVATION_V1
-from magere_eval.legacy_values import is_nonnegative_int
+from magere_eval.legacy_values import is_nonnegative_int, validate_pairing_context
 from magere_eval.markdown import markdown_text
 from magere_eval.report_id import validate_run_id
 from magere_eval.experiment_import import (
@@ -180,10 +180,11 @@ def _restore_identity(row: dict[str, Any], provenance: dict[str, Any]) -> None:
         legacy_label = f"route-preservation-block{row.get('block_index')}-{row.get('arm')}"
         if trial == legacy_label and "extra_experiment_id" not in row:
             trial = None
-    if trial is not None:
+    issue = provenance.get("issue")
+    if trial is not None or (issue is not None and row.get("extra_experiment_id") == issue):
         row["extra_experiment_id"] = trial
-    if provenance.get("issue") is not None:
-        row["extra_issue"] = provenance["issue"]
+    if issue is not None:
+        row["extra_issue"] = issue
 
 
 def load_experiment_rows(
@@ -249,6 +250,7 @@ def _index_rows_by_block_arm(
         arm = row.get("arm")
         if arm is None or not is_nonnegative_int(row.get("block_index")):
             continue
+        validate_pairing_context(row, CompareError)
         key = (row["block_index"], str(arm))
         if key in by_key:
             raise CompareError(

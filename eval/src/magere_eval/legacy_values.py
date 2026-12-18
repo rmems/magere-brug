@@ -11,6 +11,18 @@ def is_nonnegative_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def validate_pairing_context(
+    data: dict[str, Any], error: type[ValueError], seed_key: str = "seed"
+) -> None:
+    """Reject lossy integer coercions while retaining missing context as unknown."""
+    tokens = data.get("tokens")
+    if tokens is not None and not is_nonnegative_int(tokens):
+        raise error("tokens must be a nonnegative integer")
+    seed = data.get(seed_key)
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+        raise error(f"{seed_key} must be an integer")
+
+
 def multiblock_layout(chain: dict[str, Any]) -> tuple[list[int], dict[int, dict[str, Any]]]:
     entries = _block_entries(chain)
     by_block = _entries_by_block(entries)

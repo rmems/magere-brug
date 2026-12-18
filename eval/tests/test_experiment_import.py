@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from magere_eval.compare import CompareError, build_comparison, load_experiment_rows
 from magere_eval.experiment_import import (
     PACK_PROVENANCE_FIELDS,
     SCHEMA_MULTIBLOCK_V1,
@@ -230,6 +231,22 @@ def test_import_multiblock_arm_filter() -> None:
     assert all(r.arm == "expert_only" for r in result.rows)
 
 
+@pytest.mark.parametrize("fixture,section,field", [
+    ("route_preservation", "pilot", "tokens"),
+    ("route_preservation", "pilot", "seed"),
+    ("multiblock_metrics", "chain", "tokens"),
+    ("multiblock_metrics", "chain", "token_seed"),
+])
+@pytest.mark.parametrize("value", [256.9, True])
+def test_import_rejects_invalid_pairing_context(tmp_path, fixture, section, field, value):
+    raw = json.loads((FIXTURES / f"{fixture}.sample.json").read_bytes())
+    raw[section][field] = value
+    path = tmp_path / "experiment.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ExperimentImportError, match=field):
+        import_experiment(path)
+
+
 @pytest.mark.parametrize("block", [None, True, 1.9, -1, "1"])
 def test_route_block_must_be_a_nonnegative_integer(tmp_path: Path, block) -> None:
     raw = json.loads((FIXTURES / "route_preservation.sample.json").read_bytes())
@@ -243,8 +260,6 @@ def test_route_block_must_be_a_nonnegative_integer(tmp_path: Path, block) -> Non
 @pytest.mark.parametrize("normalized", [False, True])
 @pytest.mark.parametrize("field", ["experiment_id", "issue"])
 def test_route_comparison_rejects_conflicting_identity(tmp_path: Path, normalized, field) -> None:
-    from magere_eval.compare import CompareError, build_comparison, load_experiment_rows
-
     paths = []
     for arm in ("fp16_control", "expert_only"):
         raw = json.loads((FIXTURES / "route_preservation.sample.json").read_bytes())
@@ -262,9 +277,41 @@ def test_route_comparison_rejects_conflicting_identity(tmp_path: Path, normalize
         build_comparison(load_experiment_rows(paths))
 
 
-def test_legacy_route_arm_labels_are_not_trial_ids(tmp_path: Path) -> None:
-    from magere_eval.compare import build_comparison, load_experiment_rows
+@pytest.mark.parametrize("field,value", [("tokens", 256.9), ("seed", True)])
+def test_rejects_invalid_normalized_context(tmp_path: Path, field, value) -> None:
+    payload = import_experiment(FIXTURES / "multiblock_metrics.sample.json").to_payload()
+    for row in payload["results"]:
+        row[field] = value
+    path = tmp_path / "import.json"
+    path.write_text(json.dumps(payload))
+    with pytest.raises(CompareError, match=field):
+        build_comparison(load_experiment_rows([path]))
 
+
+@pytest.mark.parametrize("source", ["raw", "normalized", "legacy"])
+def test_issue_label_does_not_conflict_with_declared_trial(tmp_path: Path, source: str) -> None:
+    paths = []
+    for arm in ("fp16_control", "expert_only"):
+        raw = json.loads((FIXTURES / "route_preservation.sample.json").read_bytes())
+        raw["pilot"]["mode"] = arm
+        raw["provenance"] = {"issue": "#72"}
+        if arm == "fp16_control":
+            raw["provenance"]["experiment_id"] = "trial-42"
+        path = tmp_path / f"{arm}.json"
+        path.write_text(json.dumps(raw))
+        if source != "raw":
+            payload = import_experiment(path).to_payload()
+            if arm == "expert_only" and source == "legacy":
+                payload["results"][0]["extra_experiment_id"] = "#72"
+            path.write_text(json.dumps(payload))
+        paths.append(path)
+    result = build_comparison(load_experiment_rows(paths))
+    assert len(result.by_block) == 1
+    assert {row["extra_experiment_id"] for row in result.rows} == {"trial-42", None}
+    assert {row["extra_issue"] for row in result.rows} == {"#72"}
+
+
+def test_legacy_route_arm_labels_are_not_trial_ids(tmp_path: Path) -> None:
     paths = []
     for arm in ("fp16_control", "expert_only"):
         payload = import_experiment(FIXTURES / "route_preservation.sample.json").to_payload()

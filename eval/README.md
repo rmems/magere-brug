@@ -22,8 +22,9 @@ and unreported metrics remain unset.
 
 The comparison command reads raw JSON or a normalized import. It pairs
 `fp16_control` with `expert_only` by block and reports treatment minus
-control. When combining files, the declared experiment IDs and issues must
-agree. The reports mark comparisons that include fixture data.
+control. All selected pairs must share a schema, model family, token count,
+and seed. Declared experiment IDs and issues must agree across files.
+The reports mark comparisons that include fixture data.
 Set `--baseline-arm` and `--treatment-arm` for other names. The
 control carries no quantized artifact metadata. Use `--no-plots` with the
 plotting command to generate summaries without Matplotlib.

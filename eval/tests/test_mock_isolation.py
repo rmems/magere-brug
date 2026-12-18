@@ -220,6 +220,15 @@ def test_artifact_hash_is_bounded_and_skipped_on_failure(tmp_path: Path) -> None
     assert load_evidence(payload["evidence"]).source_artifact_sha256 is None
 
 
+def test_evidence_markdown_unpadded_metric_roundtrips() -> None:
+    from magere_eval.evidence_io import parse_evidence_markdown, render_evidence_markdown
+
+    record = load_evidence({"metrics": {"accuracy": 0.75}})
+    text = render_evidence_markdown([record])
+    assert "| 0.75 |" in text
+    assert parse_evidence_markdown(text.replace("| 0.75 |", "|0.75|")) == [record]
+
+
 def test_evidence_markdown_escapes_external_text_and_roundtrips() -> None:
     from benchmarks.artifact_smoke import _SmokeFacts, _smoke_evidence
     from magere_eval.evidence_io import parse_evidence_markdown, render_evidence_markdown

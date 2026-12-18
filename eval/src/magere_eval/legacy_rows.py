@@ -21,7 +21,21 @@ def normalized_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
         _require_result_row(row, path, index)
         if row.get("schema", raw["run"]["schema"]) != raw["run"]["schema"]:
             raise ValueError(f"{path}: results[{index}] schema differs from run schema")
+    _require_one_trial(rows)
     return _with_declared_gaps(raw["run"], rows)
+
+
+def _require_one_trial(rows: list[dict[str, Any]]) -> None:
+    """Reject conflicting identities before constructing a single series with gaps."""
+    for key in ("extra_experiment_id", "extra_issue"):
+        declared = None
+        for row in rows:
+            value = row.get(key)
+            if value is None:
+                continue
+            if declared is not None and value != declared:
+                raise ValueError(f"conflicting {key} in normalized report")
+            declared = value
 
 
 def _with_declared_gaps(run: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

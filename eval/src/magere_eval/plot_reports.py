@@ -61,7 +61,7 @@ def _interval_text(interval: dict[str, Any] | None) -> str:
         return "unavailable (no prepared uncertainty)"
     level = interval["confidence_level"] * 100
     return (
-        f"[{interval['low']:g}, {interval['high']:g}]; "
+        f"[{interval['low']}, {interval['high']}]; "
         f"{level:g}% {interval['method']}; "
         f"unit={interval['experimental_unit']}; "
         f"{interval['library']} {interval['library_version']}; {interval['definition']}"

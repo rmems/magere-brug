@@ -115,6 +115,18 @@ def test_legacy_normalized_rows_from_different_origins_stay_separate(tmp_path):
     }
 
 
+@pytest.mark.parametrize("field", ["extra_experiment_id", "extra_issue"])
+def test_normalized_blocks_cannot_join_conflicting_trials(tmp_path, field):
+    raw = _normalized([
+        {"arm": "expert_only", "block_index": i, "expert_load_js": 0.4, field: name}
+        for i, name in enumerate(["one", "two"])
+    ])
+    raw["run"].update(blocks=[0, 1, 2], arms=["expert_only"])
+    path = _write_raw(tmp_path, "different-trials.json", raw)
+    with pytest.raises(ValueError, match="experiment_id|issue"):
+        report(path, tmp_path)
+
+
 def test_plot_rejects_conflicting_schema_before_assigning_units(tmp_path):
     raw = _normalized_archive()
     raw["results"][0]["schema"] = "magere_eval.route_preservation.v1"

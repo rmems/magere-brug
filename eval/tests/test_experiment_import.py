@@ -386,12 +386,23 @@ def test_unknown_shape_fails() -> None:
             import_experiment(path)
 
 
-@pytest.mark.parametrize("field", ["extra_experiment_id", "extra_issue"])
-def test_complete_pairs_must_share_trial_across_blocks(field) -> None:
-    rows = load_experiment_rows([FIXTURES / "multiblock_metrics.sample.json"])
+@pytest.mark.parametrize("field,other", [
+    ("extra_experiment_id", "trial-B"), ("extra_issue", "other"),
+    ("schema", SCHEMA_ROUTE_PRESERVATION_V1), ("tokens", 512), ("seed", 2),
+    ("model_family", "another-model"),
+])
+def test_complete_pairs_must_share_context_across_blocks(field, other) -> None:
+    rows = [
+        {"arm": arm, "block_index": block, "schema": SCHEMA_MULTIBLOCK_V1, "tokens": 128,
+         "seed": 1, "model_family": "toy", "extra_experiment_id": "trial-A", "extra_issue": "one",
+         "expert_load_js": value}
+        for block in (0, 1)
+        for arm, value in (("fp16_control", 0.05), ("expert_only", 0.2))
+    ]
     for row in rows:
-        row[field] = f"trial-{row['block_index']}"
-    with pytest.raises(CompareError, match="experiment_id|issue"):
+        if row["block_index"] == 1:
+            row[field] = other
+    with pytest.raises(CompareError, match=field.removeprefix("extra_")):
         build_comparison(rows)
 
 

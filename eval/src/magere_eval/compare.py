@@ -354,7 +354,7 @@ def _pair_block_entry(
 def _require_matching_context(
     block: Any, base: dict[str, Any], treat: dict[str, Any]
 ) -> None:
-    """Reject a same-block arm pair when its experiment context differs."""
+    """Only compare observations with the same experiment context and metric definitions."""
     context_keys = ("model_family", "tokens", "seed")
     mismatches = [
         key for key in (*context_keys, "schema") if base.get(key) != treat.get(key)
@@ -417,7 +417,8 @@ def _build_by_block_rows(
         if entry is not None:
             for arm in (baseline_arm, treatment_arm):
                 row = by_key[block, arm]
-                _require_matching_experiment_id(block, declared, row)
+                declared = declared or row.copy()
+                _require_matching_context(block, declared, row)
                 for key in ("extra_experiment_id", "extra_issue"):
                     if row.get(key) is not None:
                         declared[key] = row[key]

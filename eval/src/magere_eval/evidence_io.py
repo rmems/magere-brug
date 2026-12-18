@@ -271,7 +271,7 @@ def _md_split(line: str) -> list[str]:
             buf = []
         else:
             buf.append(ch)
-    return [html.unescape(c[1:-1]) if len(c) >= 2 else c for c in cells]
+    return [html.unescape(c.removeprefix(" ").removesuffix(" ")) for c in cells]
 
 
 def render_evidence_markdown(records: Sequence[EvidenceRecord]) -> str:

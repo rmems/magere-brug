@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import html
 import json
 import math
 
@@ -251,6 +252,15 @@ def test_headless_plots_and_regeneration_are_deterministic(tmp_path):
     assert (
         payload["plot_config_sha256"] == hashlib.sha256(CONFIG.read_bytes()).hexdigest()
     )
+
+
+def test_markdown_interval_retains_close_endpoints(tmp_path):
+    record = fixture_records()[0]
+    metric = record["metrics"][0]
+    metric.update(value=0.9999998)
+    metric["interval"].update(low=0.9999996, high=0.9999999)
+    written, _ = report(archive(tmp_path, [record]), tmp_path)
+    assert "[0.9999996, 0.9999999]" in html.unescape(written["markdown"].read_text())
 
 
 def test_prepared_interval_outside_estimate_preserves_confidence_precision(tmp_path):

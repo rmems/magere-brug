@@ -25,7 +25,7 @@ from benchmarks.dataset_jsonl import (
     row_as_dict,
 )
 from benchmarks.dataset_types import DatasetRecord, DatasetSpec, TaskKind
-from benchmarks.dataset_validation import validate_record
+from benchmarks.dataset_validation import validate_record, validate_sample_count
 from magere_eval.jsonio import atomic_writer, staged_file
 
 try:
@@ -59,6 +59,7 @@ class MappedHfSpec:
     mapper_version: str = "1"
     task: TaskKind = TaskKind.GENERIC
     mapper_name: str | None = None
+    min_samples: int = 0
 
 
 def write_normalized_jsonl(path: Path, records: list[DatasetRecord]) -> None:
@@ -509,6 +510,7 @@ def _fetch_mapped_from_hf(
     if not is_commit_sha(revision):
         raise HubUnavailableError(f"cannot resolve dataset commit for {spec.hf_id}")
     mapped, skipped = _map_hf_split(spec, map_row, revision)
+    validate_sample_count(spec.name, len(mapped), spec.min_samples, spec.max_samples)
     winner = None if refresh else _same_commit_winner(path, spec, revision)
     if winner is not None:
         return winner

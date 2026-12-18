@@ -47,7 +47,14 @@ from benchmarks.dataset_cache_models import (
     utc_timestamp,
 )
 from benchmarks.dataset_hf_pin import is_commit_sha
+from benchmarks.dataset_support import catalog_entry
 from benchmarks.dataset_types import DatasetSpec
+from benchmarks.dataset_validation import required_min_samples, validate_sample_count
+
+
+def _check_sample_count(spec: DatasetSpec, count: int) -> None:
+    minimum = required_min_samples(spec, catalog_entry(spec.name))
+    validate_sample_count(spec.name, count, minimum, spec.max_samples)
 
 
 def _needs_revision_pin(key: CacheKey) -> bool:
@@ -97,6 +104,8 @@ class DatasetCache:
             existing = self._load_existing(entry, resolved)
         if existing is None or not self._use_existing_without_fetch():
             existing = self._fetch_and_store(spec, resolved, entry, existing, fetch)
+        else:
+            _check_sample_count(spec, len(existing.records))
         if requested != resolved:
             self._remember_revision(requested, resolved.revision)
         return existing
@@ -165,6 +174,7 @@ class DatasetCache:
         fetched = fetch(spec)
         if key.hf_id and fetched.resolved_revision != key.revision:
             raise CacheValidationError("fetched revision differs from pin", path=entry, reason="revision-mismatch")
+        _check_sample_count(spec, len(fetched.records))
         payload = encode_records(
             fetched.records, allow_empty_prompt=fetched.allow_empty_prompt
         )

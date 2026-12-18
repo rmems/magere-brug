@@ -318,6 +318,45 @@ def test_same_task_and_display_name_do_not_share_different_row_mappers(tmp_path,
     assert load("hellaswag") == "hellaswag"
 
 
+@pytest.mark.parametrize("source", ["hf", "piqa"])
+def test_short_refresh_does_not_replace_usable_revision(source, tmp_path, monkeypatch) -> None:
+    from benchmarks.datasets import default_dataset_registry
+
+    spec = DatasetSpec("piqa", source=source, hf_id="owner/qa", revision="branch", cache_mode="online",
+                       cache_dir=str(tmp_path), cache_root=str(tmp_path), min_samples=2)
+    loader = default_dataset_registry().loader_for(source)
+    rows = [{"prompt": "first", "choices": ["a", "b"], "answer_index": 0}] * 2
+    revision = "a" * 40
+    monkeypatch.setattr(dataset_cache_hf, "resolve_dataset_revision",
+                        lambda s: revision if s.revision == "branch" else s.revision)
+    monkeypatch.setattr(dataset_mapped_cache, "_remote_commit", lambda _: revision)
+    for module in (dataset_cache_hf, dataset_mapped_cache):
+        monkeypatch.setattr(module, "hf_load_dataset", lambda *args, **kwargs: rows)
+    assert len(loader.load(spec).records) == 2
+    revision = "b" * 40
+    with pytest.raises(ValueError, match="at least 2 samples"):
+        loader.load(replace(spec, max_samples=1))
+    rows.clear()
+    with pytest.raises(ValueError, match="at least 2 samples"):
+        loader.load(spec)
+    assert len(loader.load(replace(spec, cache_mode="offline")).records) == 2
+
+
+@pytest.mark.parametrize("name", ["lambada", "gsm8k"])
+@pytest.mark.parametrize("local", [True, False])
+def test_reference_only_inputs_reject_choice_fields(name, local, tmp_path, monkeypatch) -> None:
+    from benchmarks.datasets import default_dataset_registry
+
+    bad = {"prompt": "p", "reference": "a", "choices": ["a", "b"], "answer_index": 9}
+    path = tmp_path / "bad.jsonl"
+    path.write_text(json.dumps(bad))
+    monkeypatch.setattr(dataset_mapped_cache, "_load_hf_rows", lambda *_: [bad])
+    spec = DatasetSpec(name, source=name, cache_dir=str(tmp_path), revision="a" * 40,
+                       path=str(path) if local else None)
+    with pytest.raises(ValueError, match="choice fields|answer_index"):
+        default_dataset_registry().loader_for(name).load(spec)
+
+
 def test_mapped_publication_never_writes_through_a_derived_name(tmp_path, monkeypatch) -> None:
     cache = dataset_mapped_cache
     spec = MappedHfSpec("toy", "owner/toy", None, "test", cache_dir=tmp_path, revision="a" * 40)

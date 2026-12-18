@@ -22,7 +22,7 @@ from benchmarks.dataset_types import (
     LoadedDataset,
     TaskKind,
 )
-from benchmarks.dataset_validation import validate_loaded
+from benchmarks.dataset_validation import required_min_samples, validate_loaded
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROW_MAPPERS: dict[str, Callable[[dict[str, Any]], DatasetRecord | None]] = {}
@@ -351,6 +351,7 @@ def _load_hf_or_fallback(
                 revision=_catalog_revision(spec, entry),
                 max_samples=spec.max_samples,
                 cache_dir=cache_dir,
+                min_samples=required_min_samples(spec, entry),
                 mapper_name=entry.name if entry is not None else None,
                 mapper_version=_mapper_version(entry),
                 task=entry.task if entry is not None else TaskKind.GENERIC,

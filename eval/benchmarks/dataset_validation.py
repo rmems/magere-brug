@@ -32,6 +32,8 @@ def _validate_multiple_choice(record: DatasetRecord, label: str) -> None:
 
 
 def _validate_reference(record: DatasetRecord, label: str) -> None:
+    if record.choices is not None or record.answer_index is not None:
+        raise ValueError(f"{label} must not include choice fields for a reference task")
     if record.reference is None or not str(record.reference).strip():
         raise ValueError(f"{label} is missing a reference")
 
@@ -57,7 +59,7 @@ def validate_record(record: DatasetRecord, task: TaskKind, label: str) -> None:
             _assert_never(task)
 
 
-def _required_min_samples(spec: DatasetSpec, entry: CatalogEntry | None) -> int:
+def required_min_samples(spec: DatasetSpec, entry: CatalogEntry | None) -> int:
     if spec.min_samples is not None:
         return spec.min_samples
     if spec.max_samples == 0:
@@ -65,6 +67,12 @@ def _required_min_samples(spec: DatasetSpec, entry: CatalogEntry | None) -> int:
     if entry is None:
         return 0
     return entry.min_samples
+
+
+def validate_sample_count(name: str, count: int, minimum: int, limit: int | None) -> None:
+    available = count if limit is None else min(limit, count)
+    if available < minimum:
+        raise ValueError(f"{name}: expected at least {minimum} samples, got {available}")
 
 
 def validate_loaded(loaded: LoadedDataset, entry: CatalogEntry | None) -> None:
@@ -75,12 +83,7 @@ def validate_loaded(loaded: LoadedDataset, entry: CatalogEntry | None) -> None:
         raise ValueError("min_samples must be non-negative")
 
     task = entry.task if entry is not None else TaskKind.GENERIC
-    min_samples = _required_min_samples(spec, entry)
-    if len(loaded.records) < min_samples:
-        raise ValueError(
-            f"{spec.name}: expected at least {min_samples} samples, "
-            f"got {len(loaded.records)}"
-        )
+    validate_sample_count(spec.name, len(loaded.records), required_min_samples(spec, entry), spec.max_samples)
     for index, record in enumerate(loaded.records):
         validate_record(record, task, f"{spec.name} record {index}")
 

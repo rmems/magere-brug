@@ -456,6 +456,22 @@ def test_skip_does_not_load_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert all(status.state is CellState.SKIPPED for status in second.statuses.values())
 
 
+def test_failed_retry_removes_only_the_invalidated_result(tmp_path: Path) -> None:
+    config = write_matrix_config(tmp_path, quantization=["fp16"], extra_datasets=1)
+    output = tmp_path / "out"
+    first = run_matrix(config, output)
+    removed, retained = (cell.cell_id() for cell in first.definition.cells)
+    previous = Path(first.statuses[removed].artifact_path)
+    unaffected = Path(first.statuses[retained].artifact_path)
+    saved = unaffected.read_bytes()
+    (tmp_path / "data.jsonl").unlink()
+    resumed = run_matrix(config, output)
+    assert resumed.statuses[removed].state is CellState.FAILED
+    assert not previous.exists()
+    assert resumed.statuses[retained].state is CellState.SKIPPED
+    assert unaffected.read_bytes() == saved
+
+
 def test_failed_replay_clears_stale_checksum(tmp_path: Path) -> None:
     config_path = write_matrix_config(tmp_path, quantization=["fp16"])
     output = tmp_path / "out"
@@ -471,3 +487,4 @@ def test_failed_replay_clears_stale_checksum(tmp_path: Path) -> None:
     )
     assert failed.statuses[cell_id].state is CellState.FAILED
     assert failed.statuses[cell_id].artifact_checksum is None
+    assert not artifact.exists()

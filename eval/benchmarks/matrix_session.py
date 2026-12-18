@@ -354,6 +354,9 @@ def _run_cell(
 ) -> None:
     cell_id = identity.cell_id()
     attempt = status.attempt + 1
+    artifact = cell_artifact_path(ctx.matrix_dir, cell_id)
+    # A failed or interrupted retry must not leave its predecessor as current evidence.
+    artifact.unlink(missing_ok=True)
     ts = ctx.hooks.clock()
     ctx.journal.append(transition_record(identity, CellState.RUNNING, attempt, ts))
     ctx.hooks.on_commit(CommitPoint.JOURNAL_WRITE, cell_id, CellState.RUNNING)
@@ -362,7 +365,6 @@ def _run_cell(
     status.started_at = ts
     status.finished_at = None
     status.error = None
-    artifact = cell_artifact_path(ctx.matrix_dir, cell_id)
     try:
         if cell_id in ctx.hooks.fail_cell_ids or attempt == ctx.hooks.fail_on_attempt.get(cell_id):
             raise RuntimeError("injected cell failure")

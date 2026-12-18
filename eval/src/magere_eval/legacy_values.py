@@ -11,6 +11,17 @@ def is_nonnegative_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def optional_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: a JSON integer too large for a C double (e.g. 10**400).
+        return None
+
+
 def optional_int(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
         return None

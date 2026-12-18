@@ -10,7 +10,7 @@ from magere_eval.legacy_schema import (
     declared_schema_version, is_supported_schema_version, restore_identity,
 )
 from magere_eval.report_models import CONTEXT_KEYS
-from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric
+from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric, sample_selection
 
 
 def normalized_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
@@ -24,6 +24,7 @@ def normalized_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
         if row.get("schema", raw["run"]["schema"]) != raw["run"]["schema"]:
             raise ValueError(f"{path}: results[{index}] schema differs from run schema")
         normalized = {"schema": raw["run"]["schema"], **row}
+        normalized.update(sample_selection(ValueError, raw, raw["run"], row))
         if isinstance(raw.get("provenance"), dict):
             restore_identity(normalized, raw["provenance"])
         checked.append(normalized)

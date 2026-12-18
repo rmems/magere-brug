@@ -10,7 +10,6 @@ The importer preserves reported observations without running inference.
 from __future__ import annotations
 
 import json
-import math
 import secrets
 import time
 from dataclasses import asdict, dataclass, field
@@ -24,7 +23,8 @@ from magere_eval.legacy_schema import (
     declared_schema_version, experiment_identity, is_supported_schema_version,
 )
 from magere_eval.legacy_values import (
-    is_nonnegative_int, multiblock_layout, optional_int, sample_selection, validate_pairing_context,
+    is_nonnegative_int, multiblock_layout, optional_float, optional_int,
+    sample_selection, validate_pairing_context,
 )
 from magere_eval.report_id import validate_run_id
 
@@ -79,6 +79,9 @@ class ImportedExperimentRow:
     routing_entropy: float | None = None
     spike_density: float | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    dataset: Any = None
+    split: Any = None
+    sample_ids: Any = None
 
     def to_report_row(self) -> dict[str, Any]:
         row = asdict(self)
@@ -156,17 +159,6 @@ def _default_run_id() -> str:
     return f"{stamp}.{millis:03d}Z-{secrets.token_hex(4)}-experiment-import"
 
 
-def _as_float(value: Any) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-        return number if math.isfinite(number) else None
-    except (TypeError, ValueError, OverflowError):
-        # OverflowError: a JSON integer too large for a C double (e.g. 10**400).
-        return None
-
-
 _SUPPORTED_REPORT_FORMATS = frozenset({"json", "csv"})
 
 
@@ -214,7 +206,7 @@ def _summary_maps(summary: list[Any]) -> tuple[dict[str, float], dict[str, Any]]
         if name in statuses:
             raise ExperimentImportError(f"duplicate route summary name {name!r}")
         statuses[name] = item.get("status")
-        observed = _as_float(item.get("observed"))
+        observed = optional_float(item.get("observed"))
         if observed is not None:
             observations[name] = observed
     return observations, statuses
@@ -249,7 +241,7 @@ def _sparsity_values(scales: dict[str, Any]) -> list[float]:
     for entry in scales.values():
         if not isinstance(entry, dict):
             continue
-        s = _as_float(entry.get("sparsity"))
+        s = optional_float(entry.get("sparsity"))
         if s is not None:
             vals.append(s)
     return vals
@@ -279,7 +271,7 @@ def _top2_agreement(metrics: dict[str, Any], top_k: int | None) -> float | None:
     value = metrics.get("router_top2_set_agreement")
     if value is None and top_k == 2:
         value = metrics.get("router_topk_set_agreement")
-    return _as_float(value)
+    return optional_float(value)
 
 
 @dataclass(frozen=True)
@@ -299,6 +291,7 @@ class _ImportCtx:
     decision: dict[str, Any] | None
     provenance: dict[str, Any]
     top_k: int | None
+    selection: dict[str, Any]
 
 
 def _pack_fields(pack: dict[str, Any] | None) -> _PackFields:
@@ -320,18 +313,15 @@ def _row_from_arm_metrics(
     ctx: _ImportCtx,
     pack: _PackFields,
     arm: str,
-    block: int | None,
+    entry: dict[str, Any],
     metrics: dict[str, Any],
 ) -> ImportedExperimentRow:
+    selection = sample_selection(ExperimentImportError, ctx.selection, entry, metrics)
     label = metrics.get("label")
     status = metrics.get("status")
     if status not in (None, "ok"):
         metrics = {}
-    arm_pack = (
-        _PackFields(None, None, None, None)
-        if is_fp_control(arm, label)
-        else pack
-    )
+    arm_pack = _PackFields(None, None, None, None) if is_fp_control(arm, label) else pack
     return ImportedExperimentRow(
         schema=SCHEMA_MULTIBLOCK_V1,
         experiment_kind=ExperimentKind.MULTIBLOCK.value,
@@ -339,24 +329,25 @@ def _row_from_arm_metrics(
         model_family=ctx.model_family,
         arm=arm,
         status=status,
-        block_index=block,
-        route_top1_agreement=_as_float(metrics.get("router_top1_agreement")),
+        block_index=entry["block"],
+        **selection,
+        route_top1_agreement=optional_float(metrics.get("router_top1_agreement")),
         route_top2_agreement=_top2_agreement(metrics, ctx.top_k),
-        block_output_cosine=_as_float(metrics.get("block_output_cosine")),
-        resid_in_drift=_as_float(metrics.get("residual_drift_relative_norm")),
-        expert_load_js=_as_float(metrics.get("expert_load_js_bits")),
+        block_output_cosine=optional_float(metrics.get("block_output_cosine")),
+        resid_in_drift=optional_float(metrics.get("residual_drift_relative_norm")),
+        expert_load_js=optional_float(metrics.get("expert_load_js_bits")),
         scale_source=arm_pack.scale_source,
         artifact_version=arm_pack.artifact_version,
         sparsity=arm_pack.sparsity,
         tokens=ctx.tokens,
         seed=ctx.seed,
         label=str(label) if label is not None else arm,
-        seconds=_as_float(metrics.get("seconds")),
+        seconds=optional_float(metrics.get("seconds")),
         pack_basename=arm_pack.pack_name,
         extra={
-            "moe_output_cosine": _as_float(metrics.get("moe_output_cosine")),
-            "residual_stream_cosine": _as_float(metrics.get("residual_stream_cosine")),
-            "block_output_drift_relative_norm": _as_float(
+            "moe_output_cosine": optional_float(metrics.get("moe_output_cosine")),
+            "residual_stream_cosine": optional_float(metrics.get("residual_stream_cosine")),
+            "block_output_drift_relative_norm": optional_float(
                 metrics.get("block_output_drift_relative_norm")
             ),
             "decision": (ctx.decision or {}).get("decision") if ctx.decision else None,
@@ -372,13 +363,12 @@ def _rows_for_block_entry(
     ctx: _ImportCtx,
     arms: tuple[str, ...],
 ) -> list[ImportedExperimentRow]:
-    block = entry["block"]
-    fields = _pack_fields(_pack_for_block(chain, block))
+    fields = _pack_fields(_pack_for_block(chain, entry["block"]))
     rows: list[ImportedExperimentRow] = []
     for arm in arms:
         metrics = entry.get(arm)
         if isinstance(metrics, dict):
-            rows.append(_row_from_arm_metrics(ctx, fields, arm, block, metrics))
+            rows.append(_row_from_arm_metrics(ctx, fields, arm, entry, metrics))
     return rows
 
 
@@ -403,6 +393,7 @@ def import_multiblock_metrics(
     provenance = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
     decision = raw.get("decision") if isinstance(raw.get("decision"), dict) else None
     ctx = _ImportCtx(
+        selection=sample_selection(ExperimentImportError, raw, chain),
         source_path=source_path,
         model_family=raw.get("model_family"),
         tokens=chain.get("tokens"),
@@ -424,7 +415,7 @@ def import_multiblock_metrics(
         )
     return ExperimentImportResult(
         kind=ExperimentKind.MULTIBLOCK,
-        selection=sample_selection(ExperimentImportError, raw, chain),
+        selection=ctx.selection,
         schema=SCHEMA_MULTIBLOCK_V1,
         blocks=blocks,
         arms=arms,
@@ -449,6 +440,7 @@ def _route_row(
     summary: list[Any],
     source_path: str,
     provenance: dict[str, Any],
+    selection: dict[str, Any],
 ) -> ImportedExperimentRow:
     observed, statuses = _summary_maps(summary)
     mode = str(pilot.get("mode") or "unknown")
@@ -461,6 +453,7 @@ def _route_row(
         model_family=raw.get("model_family"),
         arm=mode,
         block_index=pilot["block"],
+        **selection,
         route_top1_agreement=observed.get("router_top1_agreement"),
         route_top2_agreement=observed.get("router_top2_set_agreement"),
         block_output_cosine=observed.get("block_output_cosine"),
@@ -499,7 +492,8 @@ def import_route_preservation(
     provenance = dict(raw["provenance"]) if isinstance(raw.get("provenance"), dict) else {}
     provenance.setdefault("produced_by", raw.get("produced_by"))
     provenance.setdefault("model_family", raw.get("model_family"))
-    row = _route_row(raw, pilot, summary, source_path, provenance)
+    selection = sample_selection(ExperimentImportError, raw, pilot)
+    row = _route_row(raw, pilot, summary, source_path, provenance, selection)
     return ExperimentImportResult(
         kind=ExperimentKind.ROUTE_PRESERVATION,
         schema=SCHEMA_ROUTE_PRESERVATION_V1,
@@ -507,7 +501,7 @@ def import_route_preservation(
         rows=[row],
         provenance=provenance,
         certification=raw.get("certification"),
-        selection=sample_selection(ExperimentImportError, raw, pilot),
+        selection=selection,
     )
 
 
@@ -574,7 +568,7 @@ def write_import_reports(
         written["json"] = _write_json_report(output_dir, rid, payload)
     if "csv" in formats:
         origin = input_provenance(payload)
-        rows = [dict(row, input_provenance=origin, **result.selection) for row in payload["results"]]
+        rows = [dict(row, input_provenance=origin) for row in payload["results"]]
         written["csv"] = _write_csv_report(output_dir, rid, rows)
     if not written:
         raise ExperimentImportError("no report formats selected")

@@ -351,6 +351,49 @@ def test_source_path_label_is_not_opened(tmp_path):
     assert "](" not in text
 
 
+@pytest.mark.parametrize("normalized", [False, True])
+def test_arm_sample_ids_survive_comparison_and_plotting(tmp_path, normalized):
+    from magere_eval.compare import CompareError, build_comparison, load_experiment_rows
+    from magere_eval.experiment_import import write_import_reports
+
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    block = raw["chain"]["per_block"][1]
+    block["fp16_control"]["context"] = {"sample_ids": ["first"]}
+    block["expert_only"]["sample_ids"] = ["second"]
+    path = _write_raw(tmp_path, "selection.json", raw)
+    if normalized:
+        path = write_import_reports(import_experiment(path), tmp_path)["json"]
+    with pytest.raises(CompareError, match="sample_ids"):
+        build_comparison(load_experiment_rows([path]))
+    _, payload = report(path, tmp_path)
+    groups = {tuple(c["context"].get("sample_ids") or []) for c in payload["cohorts"]}
+    assert {("first",), ("second",)} <= groups
+
+
+@pytest.mark.parametrize("scope", ["report", "chain", "block"])
+def test_arm_cannot_override_a_declared_split(tmp_path, scope):
+    from magere_eval.experiment_import import ExperimentImportError
+
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    block = raw["chain"]["per_block"][0]
+    {"report": raw, "chain": raw["chain"], "block": block}[scope]["split"] = "validation"
+    block["expert_only"]["context"] = {"split": "test"}
+    with pytest.raises(ExperimentImportError, match="split"):
+        import_experiment(_write_raw(tmp_path, "conflict.json", raw))
+
+
+def test_plot_selection_inherits_run_settings_and_rejects_conflicts(tmp_path):
+    raw = _normalized_archive(dataset="toy")
+    raw["run"]["context"] = {"split": "validation"}
+    path = _write_raw(tmp_path, "settings.json", raw)
+    _, payload = report(path, tmp_path)
+    context = payload["cohorts"][0]["context"]
+    assert context["dataset"] == "toy" and context["split"] == "validation"
+    raw["results"][0]["split"] = "test"
+    with pytest.raises(ValueError, match="split"):
+        report(_write_raw(tmp_path, "conflict.json", raw), tmp_path)
+
+
 def test_normalized_failure_survives_import_comparison_and_plotting(tmp_path):
     from magere_eval.compare import build_comparison, load_experiment_rows
     from magere_eval.experiment_import import import_multiblock_metrics

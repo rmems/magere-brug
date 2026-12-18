@@ -161,7 +161,7 @@ def _rows_from_experiment(
         imported = normalize_experiment(raw, str(path), arms or ("expert_only", "fp16_control"))
     except ExperimentImportError as exc:
         raise CompareError(f"import failed for {path}: {exc}") from exc
-    return [dict(row.to_report_row(), **imported.selection) for row in imported.rows]
+    return [row.to_report_row() for row in imported.rows]
 
 
 def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]]:

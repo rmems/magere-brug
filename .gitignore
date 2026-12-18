@@ -8,6 +8,7 @@ venv/
 *.egg-info/
 
 # Local registry, model artifacts and evaluation outputs
+/manifests/examples/models/
 artifacts/*
 !artifacts/.gitkeep
 !artifacts/packs/

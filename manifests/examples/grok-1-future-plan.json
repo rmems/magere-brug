@@ -22,7 +22,7 @@
   },
   "source_artifact": {
     "format": "local_dir",
-    "path": "/models/grok/grok-1-checkpoint",
+    "path": "models/grok/grok-1-checkpoint",
     "source_url": "xai-org/grok-1",
     "dtype_summary": "mixed",
     "size_bytes": 600000000000

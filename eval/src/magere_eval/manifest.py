@@ -154,7 +154,6 @@ class _NativeArtifact(BaseModel):
     path: str | None = None
     source_url: str | None = None
     checksum: dict[str, str | None] | None = None
-    status: ArtifactStatus | None = None
 
     def eval_fields(self, base: Path) -> dict[str, Any]:
         path = self.path
@@ -177,6 +176,13 @@ class _NativeSource(_NativeArtifact):
 
 class _NativeGenerated(_NativeArtifact):
     format: Literal["gguf", "ternary", "binary"]
+    status: Literal["planned", "running", "success", "failed", "skipped"] | None = None
+
+    @model_validator(mode="after")
+    def _require_output_path(self) -> "_NativeGenerated":
+        if self.status not in (None, "planned", "skipped") and not self.path:
+            raise ValueError(f"generated_artifact.path is required for status {self.status}")
+        return self
 
 
 class _NativeQuantization(BaseModel):

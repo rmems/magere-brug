@@ -17,7 +17,7 @@
   },
   "source_artifact": {
     "format": "safetensors",
-    "path": "/models/redpajama/INCITE-7B-Chat",
+    "path": "models/redpajama/INCITE-7B-Chat/model-00001-of-00002.safetensors",
     "source_url": "https://huggingface.co/togethercomputer/RedPajama-INCITE-7B-Chat",
     "dtype_summary": "bf16",
     "size_bytes": 14000000000,

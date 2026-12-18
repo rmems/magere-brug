@@ -11,7 +11,7 @@
     "generated_format": "ternary",
     "checksum_algorithm": "sha256",
     "register": true,
-    "registry_path": "artifacts/registry.json"
+    "registry_path": "registry.json"
   },
   "handoff": {
     "myelin_accelerator": {

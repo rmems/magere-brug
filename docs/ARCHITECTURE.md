@@ -80,6 +80,14 @@ target/debug/magere recipe apply "$recipe"
 bash eval/scripts/run_smoke_benchmark.sh handoff/olmoe-1b-7b-instruct-v1.json
 ```
 
+For the [local directory recipe](../configs/recipes/register-local-dir-example.json),
+place the checkpoint directory at
+`manifests/examples/models/grok/grok-1-checkpoint/`. The
+[safetensors recipe](../configs/recipes/register-safetensors-example.json)
+expects the two shards under `manifests/examples/models/redpajama/INCITE-7B-Chat/`.
+The first shard is the registered file. Both examples leave ternary output
+planned, so smoke checks the source only.
+
 For registration alone, use `magere register <manifest> --registry <file>`.
 Use `recipe apply` when the evaluation reader also needs a manifest copy
 and handoff. The registry destination comes from `--registry`, then

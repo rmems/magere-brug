@@ -44,6 +44,7 @@ def _native_manifest(source: str) -> dict:
     ("source_artifact", "format", "awq"), ("source_artifact", "format", "binary"),
     ("generated_artifact", "format", "gptq"), ("generated_artifact", "format", "safetensors"),
     ("quantization", "method", "awq"),
+    ("generated_artifact", "status", "partial"),
 ])
 def test_native_contract_is_narrower_than_eval(tmp_path, section, field, value) -> None:
     native = _native_manifest("model.gguf")
@@ -51,6 +52,16 @@ def test_native_contract_is_narrower_than_eval(tmp_path, section, field, value) 
     path = tmp_path / "manifest.json"
     _write_json(path, native)
     with pytest.raises(ValueError, match=field):
+        load_manifest(path)
+
+
+@pytest.mark.parametrize("status", ["running", "success", "failed"])
+def test_native_build_status_requires_output_path(tmp_path: Path, status: str) -> None:
+    native = _native_manifest("model.gguf")
+    native["generated_artifact"] = {"format": "gguf", "status": status}
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    with pytest.raises(ValueError, match="generated_artifact.path"):
         load_manifest(path)
 
 
@@ -225,8 +236,11 @@ def test_symlinked_native_manifest_uses_named_directory(tmp_path: Path) -> None:
     assert Path(smoke["result"]["artifact_path"]).samefile(tmp_path / "model.ternary")
 
 
-@pytest.mark.parametrize("name", ["register-gguf-example", "register-deepseek-gguf-example"])
-def test_ready_example_handoff_with_default_registry(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize("name", [
+    "register-gguf-example", "register-deepseek-gguf-example",
+    "register-local-dir-example", "register-safetensors-example",
+])
+def test_example_handoff_with_default_registry(tmp_path: Path, name: str) -> None:
     root = Path(__file__).resolve().parents[2]
     recipe = json.loads((root / "configs" / "recipes" / f"{name}.json").read_bytes())
     _write_json(tmp_path / "recipe.json", recipe)
@@ -235,15 +249,22 @@ def test_ready_example_handoff_with_default_registry(tmp_path: Path, name: str) 
     source = tmp_path / relative
     source.parent.mkdir(parents=True)
     _write_json(source, manifest)
-    gguf = source.parent / manifest["source_artifact"]["path"]
-    assert gguf.is_relative_to(source.parent)
-    gguf.parent.mkdir(parents=True)
-    gguf.write_bytes(b"fixture")
+    artifact = source.parent / manifest["source_artifact"]["path"]
+    assert artifact.resolve().is_relative_to(source.parent)
+    fmt = manifest["source_artifact"]["format"]
+    if fmt == "local_dir":
+        artifact.mkdir(parents=True)
+    else:
+        artifact.parent.mkdir(parents=True)
+        artifact.write_bytes(b"fixture")
     _apply_default_recipe(tmp_path)
     handoff, = (tmp_path / "handoff").glob("*.json")
     result = run_artifact_smoke(handoff, tmp_path / "out", ["json"])["result"]
     assert result["status"] == "success"
-    assert Path(result["artifact_path"]).samefile(gguf)
+    assert Path(result["artifact_path"]).samefile(artifact)
+    if fmt != "gguf":
+        assert result["quantization"] == "fp16"
+        return
     assert result["quantization"] == manifest["quantization"]["method"]
     assert result["bits"] == manifest["quantization"]["bits"]
     if result["bits"] == 16:

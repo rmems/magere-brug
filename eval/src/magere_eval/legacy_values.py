@@ -11,6 +11,16 @@ def is_nonnegative_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def optional_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: an infinite float has no integer value.
+        return None
+
+
 def validate_pairing_context(
     data: dict[str, Any], error: type[ValueError], seed_key: str = "seed"
 ) -> None:

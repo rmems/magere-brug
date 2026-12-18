@@ -21,7 +21,9 @@ from magere_eval.legacy_schema import (
     SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1, SCHEMA_VERSION_KEYS,
     declared_schema_version, experiment_identity, is_supported_schema_version,
 )
-from magere_eval.legacy_values import is_nonnegative_int, multiblock_layout, validate_pairing_context
+from magere_eval.legacy_values import (
+    is_nonnegative_int, multiblock_layout, optional_int, validate_pairing_context,
+)
 from magere_eval.report_id import validate_run_id
 
 
@@ -104,13 +106,13 @@ class ExperimentImportResult:
     decision: dict[str, Any] | None = None
     blocks: list[int] | None = None
     arms: tuple[str, ...] = ()
+    certification: dict[str, Any] | None = None
 
     def _route_metadata(self) -> dict[str, Any]:
         if self.kind is not ExperimentKind.ROUTE_PRESERVATION:
             return {}
         extra = self.rows[0].extra
         return {
-            "certification": extra.get("certification"),
             "summary": [
                 {"name": name, "status": status}
                 for name, status in extra["summary_status"].items()
@@ -130,6 +132,7 @@ class ExperimentImportResult:
                 "experiment_kind": self.kind.value,
                 **({"blocks": self.blocks, "arms": list(self.arms)} if self.blocks is not None else {}),
             },
+            **({"certification": self.certification} if self.certification is not None else {}),
             **self._route_metadata(),
             "provenance": self.provenance,
             "decision": self.decision,
@@ -156,16 +159,6 @@ def _as_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         # OverflowError: a JSON integer too large for a C double (e.g. 10**400).
-        return None
-
-
-def _as_int(value: Any) -> int | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError, OverflowError):
-        # OverflowError: an infinite float has no integer value.
         return None
 
 
@@ -237,10 +230,10 @@ def _artifact_version_from_pack(pack: dict[str, Any] | None) -> int | None:
         return None
     versions = pack.get("container_versions")
     if isinstance(versions, list) and versions:
-        return _as_int(versions[0])
+        return optional_int(versions[0])
     meta = pack.get("pack_metadata")
     if isinstance(meta, dict):
-        return _as_int(meta.get("artifact_version"))
+        return optional_int(meta.get("artifact_version"))
     return None
 
 
@@ -372,9 +365,8 @@ def _rows_for_block_entry(
     ctx: _ImportCtx,
     arms: tuple[str, ...],
 ) -> list[ImportedExperimentRow]:
-    block = _as_int(entry.get("block"))
-    pack = _pack_for_block(chain, block) if block is not None else None
-    fields = _pack_fields(pack)
+    block = entry["block"]
+    fields = _pack_fields(_pack_for_block(chain, block))
     rows: list[ImportedExperimentRow] = []
     for arm in arms:
         metrics = entry.get(arm)
@@ -410,7 +402,7 @@ def import_multiblock_metrics(
         seed=chain.get("token_seed"),
         decision=decision,
         provenance=provenance,
-        top_k=_as_int(chain.get("top_k")),
+        top_k=chain["top_k"] if is_nonnegative_int(chain.get("top_k")) else None,
     )
     rows: list[ImportedExperimentRow] = []
     try:
@@ -431,6 +423,7 @@ def import_multiblock_metrics(
         source_path=source_path,
         rows=rows,
         provenance=dict(provenance),
+        certification=raw.get("certification"),
         decision=decision,
     )
 
@@ -447,7 +440,7 @@ def _pilot_pack_version(pilot: dict[str, Any]) -> int | None:
     pack_meta = pilot.get("pack_metadata")
     if not isinstance(pack_meta, dict):
         return None
-    return _as_int(pack_meta.get("artifact_version"))
+    return optional_int(pack_meta.get("artifact_version"))
 
 
 def _route_row(
@@ -513,6 +506,7 @@ def import_route_preservation(
         source_path=source_path,
         rows=[row],
         provenance=provenance,
+        certification=raw.get("certification"),
         decision=None,
     )
 
@@ -523,10 +517,13 @@ def import_experiment(
     arms: tuple[str, ...] = ("expert_only", "fp16_control"),
 ) -> ExperimentImportResult:
     """Load a quantization experiment JSON and normalize it to report rows."""
-    path = Path(path)
-    raw = load_experiment_json(path)
+    return normalize_experiment(load_experiment_json(path), str(path), arms)
+
+
+def normalize_experiment(
+    raw: dict[str, Any], source: str, arms: tuple[str, ...],
+) -> ExperimentImportResult:
     kind = detect_experiment_kind(raw)
-    source = str(path)
     if kind is ExperimentKind.MULTIBLOCK:
         return import_multiblock_metrics(raw, source_path=source, arms=arms)
     return import_route_preservation(raw, source_path=source)

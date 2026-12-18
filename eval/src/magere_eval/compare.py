@@ -20,9 +20,9 @@ from magere_eval.experiment_import import (
     PACK_PROVENANCE_FIELDS,
     ExperimentImportError,
     declared_schema_version,
-    import_experiment,
     is_fp_control,
     is_supported_schema_version,
+    normalize_experiment,
 )
 
 
@@ -88,7 +88,7 @@ class CompareResult:
 def _load_json_object(path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise CompareError(f"cannot read {path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise CompareError(f"input root must be a JSON object: {path}")
@@ -146,12 +146,10 @@ def _rows_from_experiment_import_report(path: Path, raw: dict[str, Any]) -> list
 
 
 def _rows_from_experiment(
-    path: Path, arms: tuple[str, ...] | None
+    path: Path, raw: dict[str, Any], arms: tuple[str, ...] | None
 ) -> list[dict[str, Any]]:
     try:
-        imported = import_experiment(
-            path, arms=arms or ("expert_only", "fp16_control")
-        )
+        imported = normalize_experiment(raw, str(path), arms or ("expert_only", "fp16_control"))
     except ExperimentImportError as exc:
         raise CompareError(f"import failed for {path}: {exc}") from exc
     return [row.to_report_row() for row in imported.rows]
@@ -162,7 +160,7 @@ def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]
     if isinstance(raw.get("results"), list):
         rows = _rows_from_experiment_import_report(path, raw)
     else:
-        rows = _rows_from_experiment(path, arms)
+        rows = _rows_from_experiment(path, raw, arms)
     identity = str(path.resolve())
     provenance = raw.get("provenance")
     for row in rows:
@@ -173,18 +171,25 @@ def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]
     return rows
 
 
-def _restore_identity(row: dict[str, Any], provenance: dict[str, Any]) -> None:
-    # Older imports used the issue for multiblock IDs and a generated label for routing.
+def _declared_trial(row: dict[str, Any], provenance: dict[str, Any]) -> Any:
     trial = provenance.get("experiment_id")
-    if row.get("schema") == SCHEMA_ROUTE_PRESERVATION_V1:
+    if row.get("schema") == SCHEMA_ROUTE_PRESERVATION_V1 and "extra_experiment_id" not in row:
         legacy_label = f"route-preservation-block{row.get('block_index')}-{row.get('arm')}"
-        if trial == legacy_label and "extra_experiment_id" not in row:
-            trial = None
+        if trial == legacy_label:
+            return None
+    return trial
+
+
+def _restore_identity(row: dict[str, Any], provenance: dict[str, Any]) -> None:
+    trial = _declared_trial(row, provenance)
     issue = provenance.get("issue")
-    if trial is not None or (issue is not None and row.get("extra_experiment_id") == issue):
-        row["extra_experiment_id"] = trial
-    if issue is not None:
-        row["extra_issue"] = issue
+    # Older exports preferred the issue until they began storing both fields.
+    if trial is None or "extra_issue" not in row:
+        if issue is not None and row.get("extra_experiment_id") == issue:
+            row["extra_experiment_id"] = None
+    declared = {"extra_experiment_id": trial, "extra_issue": issue}
+    _require_matching_experiment_id(row.get("block_index"), row, declared)
+    row.update({key: value for key, value in declared.items() if value is not None})
 
 
 def load_experiment_rows(
@@ -352,11 +357,10 @@ def _require_matching_context(
             f"incompatible comparison context for block={block}: "
             + ", ".join(mismatches)
         )
+    _require_matching_experiment_id(block, base, treat)
     cross_file = any(base.get(k) != treat.get(k) for k in ("source_path", "_input_report"))
-    if cross_file:
-        _require_matching_experiment_id(block, base, treat)
-        if any(base.get(key) is None for key in context_keys):
-            raise CompareError(f"insufficient comparison context for block={block}")
+    if cross_file and any(base.get(key) is None for key in context_keys):
+        raise CompareError(f"insufficient comparison context for block={block}")
 
 
 def _require_matching_experiment_id(

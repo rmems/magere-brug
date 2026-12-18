@@ -15,6 +15,15 @@ def test_token_counts_affect_config_digest_but_credentials_remain_redacted(key) 
         assert sanitize_mapping({field: 42}, **options)[field] == REDACTED
 
 
+def test_cuda_driver_does_not_establish_the_runtime_version(monkeypatch) -> None:
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setattr(environment_probe, "nvml_devices_and_driver", lambda: ((), None))
+    monkeypatch.setattr(environment_probe, "_run_nvidia_smi_gpu_names", lambda _: "A100")
+    monkeypatch.setattr(environment_probe, "_run_nvidia_smi",
+                        lambda _: "Driver Version: 550.0 CUDA Version: 12.4")
+    assert environment_probe.probe_accelerator() == ("cuda", ("A100",), "550.0", None)
+
+
 @pytest.mark.parametrize("value,expected", [
     ("RTX,1", ()),
     ("0,A100,1", ("RTX 4090",)),

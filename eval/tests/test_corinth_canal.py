@@ -32,6 +32,34 @@ RUN_DIR = FIXTURES / "corinth_canal"
 CANONICAL_LATENT_CSV = "latent_telemetry.csv"
 
 
+@pytest.mark.parametrize("formats", ["", "pdf", "json,pdf"])
+def test_invalid_report_formats_fail_before_execution(formats: str) -> None:
+    with pytest.raises(SystemExit) as error:
+        parse_args(["--config", "unused", "--formats", formats])
+    assert error.value.code == 2
+
+
+def test_cli_relative_telemetry_preserves_identity(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(FIXTURES.parents[1])
+    metadata = run_benchmarks(
+        Path("configs/benchmark.sample.json"), tmp_path, ["json", "csv"],
+        corinth_canal_dir=Path("tests/fixtures/corinth_canal"),
+    )
+    snapshot = tmp_path / "telemetry" / f"{metadata.run_id}.telemetry.json"
+    with (tmp_path / "csv" / f"{metadata.run_id}.csv").open(newline="") as handle:
+        row = next(csv.DictReader(handle))
+    for payload in (json.loads(snapshot.read_bytes()), row):
+        assert payload["telemetry_run_id"] == "snn-telemetry-001"
+        assert payload["telemetry_source"] == "synthetic"
+
+
+def test_boolean_telemetry_is_unavailable(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps({"experiment_id": "toy", "routing_entropy": True, "firing_rate": False}))
+    run = load_corinth_canal(path)
+    assert run.routing_entropy is None and run.firing_rate is None
+
+
 def test_snn_csv_header_matches_corinth_canal() -> None:
     csv_path = RUN_DIR / "latent_telemetry.csv"
     header = csv_path.read_text(encoding="utf-8").splitlines()[0]

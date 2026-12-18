@@ -44,16 +44,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "Missing files are skipped."
         ),
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    args.formats = [value.strip() for value in args.formats.split(",") if value.strip()]
+    if not args.formats or set(args.formats) - {"json", "csv"}:
+        parser.error("--formats must include only json or csv")
+    return args
 
 
 def main() -> None:
     args = parse_args()
-    formats = [value.strip() for value in args.formats.split(",") if value.strip()]
     run_benchmarks(
         args.config,
         args.output_dir,
-        formats,
+        args.formats,
         args.seed,
         corinth_canal_dir=args.corinth_canal_dir,
     )

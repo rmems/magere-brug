@@ -45,7 +45,7 @@ def _parse_int(raw: str | None) -> int | None:
 
 
 def _as_float(value: Any) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         return _finite_or_none(float(value))
@@ -54,7 +54,7 @@ def _as_float(value: Any) -> float | None:
 
 
 def _as_int(value: Any) -> int | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         return int(value)

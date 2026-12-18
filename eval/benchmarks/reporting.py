@@ -20,6 +20,8 @@ _TELEMETRY_SCALAR_KEYS = (
     "kernel_occupancy",
     "vram_bandwidth_gbps",
     "notes",
+    "run_id",
+    "source",
     "model_family",
 )
 
@@ -37,8 +39,8 @@ def telemetry_to_row(telemetry: TelemetrySnapshot | None) -> dict[str, Any]:
     for key, value in telemetry_to_dict(telemetry).items():
         if key == "gpu_metrics":
             continue
-        if key == "telemetry_notes":
-            row["telemetry_notes"] = value
+        if key.startswith("telemetry_"):
+            row[key] = value
             continue
         row[f"telemetry_{key}"] = value
     return row

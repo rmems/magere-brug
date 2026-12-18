@@ -71,6 +71,7 @@ class CorinthCanalRun:
     summary: dict[str, Any] | None = None
     run_manifest: dict[str, Any] | None = None
     skipped: tuple[str, ...] = ()
+    telemetry_source: str | None = None
 
 
 _LOAD_ERRORS = (OSError, csv.Error, ValueError)
@@ -238,6 +239,7 @@ def _run_from_manifest(raw: dict[str, Any], *, raw_path: str) -> CorinthCanalRun
 def _run_from_legacy(raw: dict[str, Any], *, raw_path: str) -> CorinthCanalRun:
     return CorinthCanalRun(
         experiment_id=str(raw.get("experiment_id") or raw.get("run_id") or ""),
+        telemetry_source=_as_str(raw.get("telemetry_source")),
         artifact_version=str(raw.get("artifact_version") or TELEMETRY_ARTIFACT_VERSION),
         routing_entropy=_as_float(raw.get("routing_entropy")),
         spike_density=_as_float(raw.get("spike_density")),
@@ -302,6 +304,9 @@ def _merge_run(parts: _MergeInputs) -> CorinthCanalRun:
     ticks_completed, latent_rows = _run_counts(parts.summary, parts.series, parts.ticks)
     return CorinthCanalRun(
         experiment_id=experiment_id,
+        telemetry_source=_first_str(
+            (parts.summary or {}).get("telemetry_source"), (parts.manifest or {}).get("telemetry_source")
+        ),
         artifact_version=TELEMETRY_ARTIFACT_VERSION,
         routing_entropy=overlay.routing_entropy_mean,
         spike_density=None,

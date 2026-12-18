@@ -261,7 +261,7 @@ def _resolve_corinth_source(
 def _with_corinth_dir(config: dict[str, Any], corinth_canal_dir: Path) -> dict[str, Any]:
     copied = dict(config)
     telemetry_cfg = dict(config.get("telemetry") or {})
-    telemetry_cfg["corinth_canal_dir"] = str(corinth_canal_dir)
+    telemetry_cfg["corinth_canal_dir"] = str(corinth_canal_dir.expanduser().resolve())
     copied["telemetry"] = telemetry_cfg
     return copied
 
@@ -296,6 +296,8 @@ def run_benchmarks_from_config(
     dataset_snapshots: dict[DatasetSpec, LoadedDataset] | None = None,
 ) -> tuple[RunMetadata, list[DatasetResult]]:
     """Run a benchmark from an in-memory config (used by the matrix runner)."""
+    if not formats or set(formats) - {"json", "csv"}:
+        raise ValueError("benchmark formats must be json or csv")
     if not config.get("datasets"):
         raise ValueError("benchmark requires at least one dataset")
     run_name = config.get("run_name", "benchmark-run")

@@ -6,11 +6,12 @@ import platform
 import shutil
 import subprocess  # nosec B404
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from benchmarks.corinth_canal import CorinthCanalRun, load_corinth_canal, try_load_corinth_canal
+from benchmarks.corinth_canal_values import _as_float, _as_int
 from benchmarks.jsonio import write_json
 from benchmarks.metrics import SnnMetricOverlay
 
@@ -70,6 +71,8 @@ class TelemetrySnapshot:
     vram_bandwidth_gbps: float | None = None
     notes: str | None = None
     model_family: str | None = None
+    telemetry_run_id: str | None = None
+    telemetry_source: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -252,24 +255,26 @@ class CorinthCanalArtifact:
     ticks_completed: int | None = None
     latent_rows: int | None = None
     skipped: tuple[str, ...] = ()
+    telemetry_source: str | None = None
 
     @staticmethod
     def from_dict(raw: dict[str, Any]) -> "CorinthCanalArtifact":
         return CorinthCanalArtifact(
             artifact_version=raw.get("artifact_version", "unknown"),
-            experiment_id=raw.get("experiment_id", ""),
-            routing_entropy=raw.get("routing_entropy"),
-            spike_density=raw.get("spike_density"),
-            event_rate=raw.get("event_rate"),
-            latent_stability=raw.get("latent_stability"),
-            dv_dt_reductions=raw.get("dv_dt_reductions"),
+            experiment_id=raw.get("experiment_id") or raw.get("run_id", ""),
+            telemetry_source=raw.get("telemetry_source"),
+            routing_entropy=_as_float(raw.get("routing_entropy")),
+            spike_density=_as_float(raw.get("spike_density")),
+            event_rate=_as_float(raw.get("event_rate")),
+            latent_stability=_as_float(raw.get("latent_stability")),
+            dv_dt_reductions=_as_float(raw.get("dv_dt_reductions")),
             raw_path=raw.get("raw_path"),
-            firing_rate=raw.get("firing_rate"),
-            membrane_dv_dt=raw.get("membrane_dv_dt"),
+            firing_rate=_as_float(raw.get("firing_rate")),
+            membrane_dv_dt=_as_float(raw.get("membrane_dv_dt")),
             model_family=raw.get("model_family"),
             model_slug=raw.get("model_slug"),
-            ticks_completed=raw.get("ticks_completed"),
-            latent_rows=raw.get("latent_rows"),
+            ticks_completed=_as_int(raw.get("ticks_completed")),
+            latent_rows=_as_int(raw.get("latent_rows")),
         )
 
     @staticmethod
@@ -277,6 +282,7 @@ class CorinthCanalArtifact:
         return CorinthCanalArtifact(
             artifact_version=run.artifact_version,
             experiment_id=run.experiment_id,
+            telemetry_source=run.telemetry_source,
             routing_entropy=run.routing_entropy,
             spike_density=run.spike_density,
             event_rate=run.event_rate,
@@ -371,12 +377,11 @@ def _merge_corinth(telemetry: TelemetrySnapshot, corinth: CorinthCanalArtifact) 
     if corinth.skipped:
         skipped_note = "skipped corinth-canal artifacts: " + ", ".join(corinth.skipped)
         notes = f"{notes}; {skipped_note}" if notes else skipped_note
-    return TelemetrySnapshot(
-        system=telemetry.system,
-        gpu_metrics=telemetry.gpu_metrics,
+    return replace(
+        telemetry,
         routing=_routing_from_corinth(base, corinth),
-        kernel_occupancy=telemetry.kernel_occupancy,
-        vram_bandwidth_gbps=telemetry.vram_bandwidth_gbps,
+        telemetry_run_id=corinth.experiment_id or None,
+        telemetry_source=corinth.telemetry_source,
         notes=notes,
         model_family=_coalesce(corinth.model_family, telemetry.model_family),
     )
@@ -397,14 +402,10 @@ def _routing_from_corinth(base: RoutingMetrics, corinth: CorinthCanalArtifact) -
 def _merge_myelin(
     telemetry: TelemetrySnapshot, myelin: MyelinAcceleratorArtifact
 ) -> TelemetrySnapshot:
-    return TelemetrySnapshot(
-        system=telemetry.system,
-        gpu_metrics=telemetry.gpu_metrics,
-        routing=telemetry.routing,
+    return replace(
+        telemetry,
         kernel_occupancy=_coalesce(myelin.kernel_occupancy, telemetry.kernel_occupancy),
         vram_bandwidth_gbps=_coalesce(myelin.vram_bandwidth_gbps, telemetry.vram_bandwidth_gbps),
-        notes=telemetry.notes,
-        model_family=telemetry.model_family,
     )
 
 
@@ -425,6 +426,8 @@ def telemetry_to_dict(telemetry: TelemetrySnapshot) -> dict[str, Any]:
     d["kernel_occupancy"] = telemetry.kernel_occupancy
     d["vram_bandwidth_gbps"] = telemetry.vram_bandwidth_gbps
     d["telemetry_notes"] = telemetry.notes
+    d["telemetry_run_id"] = telemetry.telemetry_run_id
+    d["telemetry_source"] = telemetry.telemetry_source
     return d
 
 

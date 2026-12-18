@@ -236,12 +236,11 @@ def _load_handoff(raw: dict[str, Any], path: Path) -> ModelManifest:
 
 
 def _source_base(path: Path, declared: Path | None, native: _NativeManifest) -> Path:
-    if declared is None:
-        artifacts = (native.source_artifact, native.generated_artifact)
-        if any(a and a.path and a.format != "hf_repo" for a in artifacts):
-            raise ValueError("handoff lacks source_manifest for local artifacts; load the original manifest")
+    artifacts = (native.source_artifact, native.generated_artifact)
+    if not any(a and a.path and a.format != "hf_repo" for a in artifacts):
         return path.parent.parent / "manifests"
-
+    if declared is None:
+        raise ValueError("handoff lacks source_manifest for local artifacts; load the original manifest")
     return _local_source_base(path.parent / declared, path.parent.parent)
 
 

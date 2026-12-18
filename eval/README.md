@@ -37,9 +37,9 @@ manifest, or a [registration handoff](../docs/ARCHITECTURE.md#registration-and-h
 Native manifests require `metadata.schema_version` equal to `1`. Evaluation
 manifests use `manifest_version` equal to `"1.0.0"` by default.
 The sample supplies a Hugging Face repository ID. No weights are downloaded.
-Use relative local paths under the native manifest directory. For handoffs,
-keep the original manifest under the registration root or pass the original
-manifest directly.
+Use relative local paths under the native manifest directory. For handoffs
+with local artifacts, keep the original manifest under the registration root
+or pass it directly. Hub-only handoffs need just the emitted copy.
 A generated artifact marked successful or partial needs a local file. If
 none of those files exists, the check fails even when the original source is
 available. Planned outputs allow a source check. Binary outputs and formats

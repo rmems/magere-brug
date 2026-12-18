@@ -99,11 +99,13 @@ accepts the earlier `magere-brug/combine-for-ai-handoff/1` schema as well.
 
 Keep the handoff beside its matching manifest directory. The reader checks
 that the referenced copy is the sibling with the same filename and that the
-manifest ID and model slug match. The source manifest must exist under the
-registration root that contains both directories. If it lives elsewhere,
-or a legacy handoff omits its location, pass the original manifest directly.
-Native local artifact paths must be relative to that manifest and stay
-inside its directory. A Hub repository ID is independent of the filesystem.
+manifest ID and model slug match. For Hub-only handoffs, the emitted copy
+contains the repository ID and the reader skips the original manifest.
+If either a source or generated artifact has a local path, the source
+manifest must exist under the registration root that contains both directories.
+If it lives elsewhere or a legacy handoff omits its location, pass the original
+manifest directly. Local paths must be relative to that manifest and stay
+inside its directory.
 
 ## Evaluation and evidence
 

@@ -131,6 +131,28 @@ def test_recipe_apply_handoff_runs_ternary_smoke(tmp_path: Path, target: str) ->
     assert "Generated artifact path" in failed["failure_reason"]
 
 
+def test_hub_only_handoff_with_separate_registry(tmp_path: Path) -> None:
+    source = tmp_path / "native.json"
+    native = _native_manifest("owner/toy")
+    native["source_artifact"]["format"] = "hf_repo"
+    native.pop("generated_artifact")
+    native.pop("quantization")
+    _write_json(source, native)
+    _write_json(tmp_path / "recipe.json", {
+        "recipe_id": "register-hub",
+        "type": "register",
+        "inputs": {"source_manifest": "native.json"},
+        "outputs": {"registry_path": "registration/registry.json"},
+        "handoff": {"quantization_eval": {"enabled": True, "status": "ready"}},
+    })
+    _apply_default_recipe(tmp_path)
+    path = tmp_path / "registration" / "handoff" / "toy-v1.json"
+    assert Path(json.loads(path.read_bytes())["source_manifest"]).samefile(source)
+    assert load_manifest(path).source_artifact.hf_repo_id == "owner/toy"
+    source.unlink()
+    assert load_manifest(path).source_artifact.hf_repo_id == "owner/toy"
+
+
 @pytest.mark.parametrize("field", ["source_artifact", "generated_artifact"])
 def test_native_files_stay_under_the_manifest(tmp_path: Path, field: str) -> None:
     base = tmp_path / "base"
@@ -152,13 +174,17 @@ def test_native_files_stay_under_the_manifest(tmp_path: Path, field: str) -> Non
         load_manifest(path)
 
 
-def test_handoff_rejects_missing_or_external_source(tmp_path: Path) -> None:
+@pytest.mark.parametrize("source_format", ["gguf", "hf_repo"])
+def test_handoff_rejects_missing_or_external_source(tmp_path: Path, source_format: str) -> None:
     root = tmp_path / "registration"
     (root / "manifests").mkdir(parents=True)
     (root / "handoff").mkdir()
     emitted = root / "manifests" / "toy-v1.json"
     original = tmp_path / "original.json"
-    _write_json(emitted, _native_manifest("model.gguf"))
+    native = _native_manifest("model.gguf")
+    if source_format == "hf_repo":
+        native["source_artifact"] = {"format": "hf_repo", "path": "owner/toy"}
+    _write_json(emitted, native)
     original.write_bytes(emitted.read_bytes())
     (root / "alias").symlink_to(original)
     handoff = root / "handoff" / emitted.name

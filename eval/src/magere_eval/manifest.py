@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from enum import Enum
 from pathlib import Path, PureWindowsPath
@@ -135,6 +136,7 @@ class _Handoff(BaseModel):
     model_slug: str
     manifest_ref: str
     emitted_manifest: Path
+    emitted_manifest_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     source_manifest: Path | None = None
 
 
@@ -186,13 +188,13 @@ class _NativeSource(_NativeArtifact):
     def precision(self, quantization: _NativeQuantization | None) -> dict[str, Any]:
         quantization = quantization or _NativeQuantization()
         method, bits = quantization.method, quantization.bits
-        if self.format in ("gguf", "safetensors") and self.dtype_summary:
+        if self.dtype_summary:
             widths = {"fp32": 32, "fp16": 16, "f16": 16, "bf16": 16,
                       "int8": 8, "int4": 4, "q6_k": 6, "q5_k": 5}
             bits = widths.get(self.dtype_summary, bits)
             if bits is None:
                 method = "unknown"
-            elif self.format == "safetensors" and bits != 16 and not method:
+            elif self.format != "gguf" and bits != 16 and not method:
                 method = self.dtype_summary
         return {"quantization_method": method, "bits": bits}
 
@@ -277,7 +279,10 @@ def _load_handoff(raw: dict[str, Any], path: Path) -> ModelManifest:
         raise ValueError(f"unsupported Magere-Brug handoff schema: {raw['schema']!r}")
     handoff = _Handoff.model_validate(raw)
     emitted_path = _emitted_manifest(path, handoff.emitted_manifest)
-    native = _NativeManifest.model_validate(_read_document(emitted_path))
+    emitted = emitted_path.read_bytes()
+    if "emitted_manifest_sha256" in raw and hashlib.sha256(emitted).hexdigest() != handoff.emitted_manifest_sha256:
+        raise ValueError("handoff manifest digest does not match the emitted copy")
+    native = _NativeManifest.model_validate(_parse_raw(emitted.decode("utf-8"), emitted_path))
     if (native.metadata.manifest_id, native.model.slug) != (handoff.manifest_ref, handoff.model_slug):
         raise ValueError("handoff identity does not match the emitted manifest")
     return native.to_eval_manifest(_source_base(path, handoff.source_manifest, native))

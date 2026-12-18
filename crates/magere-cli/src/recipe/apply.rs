@@ -218,6 +218,7 @@ fn eval_handoff_payload(
             "path": manifest.source_artifact.path,
         },
         "emitted_manifest": emitted_manifest.display().to_string(),
+        "emitted_manifest_sha256": crate::checksum::compute_bytes_sha256(&source.bytes),
         "source_manifest": source.path.display().to_string(),
         "benchmark_linkage": { "status": status },
     });

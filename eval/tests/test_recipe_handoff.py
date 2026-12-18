@@ -266,6 +266,7 @@ def test_six_bit_gguf_never_uses_four_bit_preset(tmp_path: Path, planned: bool) 
 
 @pytest.mark.parametrize("fmt,dtype,bits,scored", [
     ("gguf", "mixed", 4, True), ("safetensors", "int8", 8, False),
+    ("hf_repo", "int8", 8, False), ("local_dir", "int8", 8, False),
 ])
 def test_native_source_precision_without_a_generated_artifact(tmp_path, fmt, dtype, bits, scored):
     native = _native_manifest("weights")
@@ -273,12 +274,45 @@ def test_native_source_precision_without_a_generated_artifact(tmp_path, fmt, dty
     native["source_artifact"].update(format=fmt, dtype_summary=dtype)
     if fmt == "gguf":
         native["quantization"] = {"method": "gguf", "bits": bits}
-    (tmp_path / "weights").write_bytes(b"fixture")
+    if fmt == "local_dir":
+        (tmp_path / "weights").mkdir()
+    else:
+        (tmp_path / "weights").write_bytes(b"fixture")
     path = tmp_path / "manifest.json"
     _write_json(path, native)
     result = run_artifact_smoke(path, tmp_path / "out", ["json"])["result"]
+    assert result["status"] == "success"
     assert result["bits"] == bits
     assert (result["perplexity"] is not None) == scored
+
+
+def test_handoff_rejects_interrupted_registration_with_reused_id(tmp_path: Path) -> None:
+    for version in ("A", "B"):
+        root = tmp_path / version
+        root.mkdir()
+        native = _native_manifest("model.gguf")
+        native["model"]["name"] = f"Model {version}"
+        _write_json(root / "native.json", native)
+        (root / "model.gguf").write_bytes(version.encode())
+        (root / "model.ternary").write_bytes(version.encode())
+        _write_json(tmp_path / "recipe.json", {
+            "recipe_id": "refresh",
+            "type": "register",
+            "inputs": {"source_manifest": f"{version}/native.json"},
+            "handoff": {"quantization_eval": {"enabled": True, "status": "ready"}},
+        })
+        _apply_default_recipe(tmp_path)
+        handoff = tmp_path / "handoff" / "toy-v1.json"
+        current = load_manifest(handoff)
+        assert current.model_name == f"Model {version}"
+        assert Path(current.generated_artifacts[0].path).samefile(root / "model.ternary")
+        if version == "A":
+            original = handoff.read_bytes()
+
+    # Simulate interruption after publishing B's manifest but before B's handoff.
+    handoff.write_bytes(original)
+    with pytest.raises(ValueError, match="manifest digest"):
+        load_manifest(handoff)
 
 
 def test_recipe_pins_source_directory_alias(tmp_path: Path) -> None:
@@ -340,6 +374,9 @@ def test_example_handoff_with_default_registry(tmp_path: Path, name: str) -> Non
     result = run_artifact_smoke(handoff, tmp_path / "out", ["json"])["result"]
     assert result["status"] == "success"
     assert Path(result["artifact_path"]).samefile(artifact)
+    if fmt == "local_dir":
+        assert result["quantization"] == "unknown" and result["perplexity"] is None
+        return
     if fmt != "gguf":
         assert result["quantization"] == "fp16"
         return

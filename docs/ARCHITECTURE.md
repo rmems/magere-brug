@@ -107,7 +107,11 @@ accepts the earlier `magere-brug/combine-for-ai-handoff/1` schema as well.
 
 Keep the handoff beside its matching manifest directory. The reader checks
 that the referenced copy is the sibling with the same filename and that the
-manifest ID and model slug match. For Hub-only handoffs, the emitted copy
+manifest ID and model slug match. New handoffs include `emitted_manifest_sha256`.
+Evaluation verifies this digest against the exact bytes it parses, so an
+interrupted registration cannot pair an earlier handoff with a changed
+manifest. Older handoffs without a digest retain the identity checks.
+For Hub-only handoffs, the emitted copy
 contains the repository ID and the reader skips the original manifest.
 If either a source or generated artifact has a local path, the source
 manifest must exist under the registration root that contains both directories.

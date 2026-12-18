@@ -11,7 +11,7 @@ import matplotlib
 matplotlib.use("Agg", force=True)
 from matplotlib import pyplot as plt  # noqa: E402
 
-from magere_eval.jsonio import ensure_dir
+from magere_eval.jsonio import atomic_writer
 
 
 _MAX_FOOTER_LINES = 12
@@ -31,12 +31,11 @@ def render_plot(path: Path, config: Any, figure: dict[str, Any]) -> None:
         _draw_observations(ax, observations)
         _decorate(ax, cohort, metric, config)
         _place_footer(fig, config, footer, footer_height)
-        ensure_dir(path.parent)
-        fig.savefig(
-            path,
-            dpi=config.dpi,
-            metadata={"Software": "peira headless reports v1"},
-        )
+        with atomic_writer(path, binary=True) as handle:
+            fig.savefig(
+                handle, format=path.suffix.lstrip("."), dpi=config.dpi,
+                metadata={"Software": "peira headless reports v1"},
+            )
     finally:
         plt.close(fig)
 

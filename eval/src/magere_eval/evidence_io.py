@@ -21,7 +21,7 @@ from magere_eval.evidence import (
     load_evidence,
     parse_evidence,
 )
-from magere_eval.jsonio import write_json
+from magere_eval.jsonio import write_json, write_text
 from magere_eval.markdown import markdown_text
 
 _RECORD_COLUMNS = (
@@ -229,10 +229,11 @@ def write_evidence_csv(path: Path, records: Sequence[EvidenceRecord]) -> None:
 
 def read_evidence_csv(path: Path) -> list[EvidenceRecord]:
     with path.open("r", encoding="utf-8", newline="") as handle:
-        rows = [
-            {key: _unguard(value) for key, value in row.items()}
-            for row in csv.DictReader(handle)
-        ]
+        rows = []
+        for row in csv.DictReader(handle):
+            if None in row or None in row.values():
+                raise EvidenceError("evidence CSV row width does not match header")
+            rows.append({key: _unguard(value) for key, value in row.items()})
     return records_from_rows(rows)
 
 
@@ -301,8 +302,7 @@ def parse_evidence_markdown(text: str) -> list[EvidenceRecord]:
 
 
 def write_evidence_markdown(path: Path, records: Sequence[EvidenceRecord]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_evidence_markdown(records), encoding="utf-8")
+    write_text(path, render_evidence_markdown(records))
 
 
 def read_evidence_markdown(path: Path) -> list[EvidenceRecord]:

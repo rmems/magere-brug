@@ -10,14 +10,13 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from magere_eval.jsonio import ensure_dir
+from magere_eval.jsonio import atomic_writer
 
 #: Cells starting with these are spreadsheet formulas; the writer prefixes ``'``.
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    ensure_dir(path.parent)
     if not rows:
         raise ValueError("no rows to write to csv report")
 
@@ -28,7 +27,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
             return f"'{value}"
         return value
 
-    with path.open("w", encoding="utf-8", newline="") as handle:
+    with atomic_writer(path) as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(

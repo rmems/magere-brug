@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 from inspect import Parameter, signature
 from pathlib import Path
@@ -35,6 +36,19 @@ def test_versioned_metric_rejects_boolean_value(value) -> None:
     payload["metrics"][0]["value"] = value
     with pytest.raises(EvidenceError, match="value"):
         load_evidence(payload)
+
+
+def test_truncated_evidence_csv_is_not_an_empty_record(tmp_path: Path) -> None:
+    from magere_eval.evidence_io import read_evidence_csv, write_evidence_csv
+
+    path = tmp_path / "metrics.csv"
+    write_evidence_csv(path, [load_evidence({"metrics": {"accuracy": 0.5}})])
+    with path.open(newline="") as stream:
+        header, first, *_ = csv.reader(stream)
+    with path.open("w", newline="") as stream:
+        csv.writer(stream).writerows([header, first[:header.index("metric_name")]])
+    with pytest.raises(EvidenceError, match="width"):
+        read_evidence_csv(path)
 
 
 def test_empty_metric_sentinel_cannot_hide_errors() -> None:

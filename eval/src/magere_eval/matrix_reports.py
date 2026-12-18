@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from benchmarks.jsonio import ensure_dir, write_json
+from magere_eval.jsonio import write_json, write_text
 from benchmarks.reporting import write_csv
 from magere_eval.markdown import markdown_text
 from magere_eval.matrix_config import MatrixError
@@ -141,8 +141,7 @@ def _write_markdown_report(
     if "markdown" not in formats:
         return
     path = output_dir / "markdown" / f"{report.run_id}.matrix.md"
-    ensure_dir(path.parent)
-    path.write_text(_render_markdown(report), encoding="utf-8")
+    write_text(path, _render_markdown(report))
     written["markdown"] = path
 
 

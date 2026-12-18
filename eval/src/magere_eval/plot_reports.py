@@ -13,7 +13,7 @@ from typing import Any, Literal
 from pydantic import Field, ValidationError, model_validator
 
 from benchmarks.reporting import write_csv
-from magere_eval.jsonio import ensure_dir, write_json
+from magere_eval.jsonio import atomic_writer, ensure_dir, write_json, write_text
 from magere_eval.markdown import markdown_text as _cell
 from magere_eval.report_evidence import RenderingModel, load_report_evidence
 
@@ -364,10 +364,10 @@ def _write_summaries(
         "config": output_dir / "json" / "plot-config.json",
     }
     write_json(written["json"], payload)
-    written["config"].write_bytes(raw_config)
+    with atomic_writer(written["config"], binary=True) as handle:
+        handle.write(raw_config)
     _write_csv(output_dir, written, rows)
-    ensure_dir(written["markdown"].parent)
-    written["markdown"].write_text(_markdown(payload), encoding="utf-8")
+    write_text(written["markdown"], _markdown(payload))
     return written
 
 
@@ -381,4 +381,6 @@ def _write_csv(
         return
     # Only this generator's fixed CSV output: do not leave a previous nonempty
     # summary masquerading as the current empty archive.
-    csv_path.unlink(missing_ok=True)
+    if csv_path.parent.exists():
+        ensure_dir(csv_path.parent)
+        csv_path.unlink(missing_ok=True)

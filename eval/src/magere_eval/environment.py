@@ -445,6 +445,9 @@ def _sanitize_commit(commit: str | None) -> str | None:
 def _worktree_digest(snapshot: EnvironmentSnapshot) -> str | None:
     if not snapshot.git_dirty:
         return None
+    # Git diff omits untracked contents. Their filenames cannot establish identity.
+    if any(line.startswith("?? ") for line in (snapshot.git_porcelain or "").splitlines()):
+        return None
     material = "\n".join(
         part for part in (snapshot.git_porcelain, snapshot.git_diff) if part
     )

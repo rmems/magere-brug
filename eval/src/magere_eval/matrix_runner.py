@@ -274,11 +274,7 @@ class MatrixRunner:
             "baseline_quantization": self.matrix.baseline_quantization,
             "cells": cells,
         }
-        tmp_path = self.progress_path.with_name(
-            f"{self.progress_path.stem}.{secrets.token_hex(8)}.tmp"
-        )
-        write_json(tmp_path, payload)
-        tmp_path.replace(self.progress_path)
+        write_json(self.progress_path, payload)
 
     def _append_fail_fast_skipped(
         self,

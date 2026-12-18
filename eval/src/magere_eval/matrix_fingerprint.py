@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from magere_eval.jsonio import write_json
+from magere_eval.jsonio import write_json, write_text
 
 from magere_eval.environment import (
     EnvironmentFingerprint,
@@ -65,15 +65,21 @@ def compatibility_warnings(cells: Sequence[MatrixCellResult]) -> list[str]:
     groups: dict[str, list[MatrixCellResult]] = {}
     for cell in cells:
         groups.setdefault(cell.fingerprint.digest(), []).append(cell)
-    if len(groups) == 1:
-        return []
+    if len(groups) > 1:
+        return _drift_warnings(groups, len(cells))
+    repo = cells[0].fingerprint.repository
+    if repo.dirty and repo.worktree_digest is None:
+        return ["WARNING: worktree contents are unverifiable. Runs will not be pooled as comparable."]
+    return []
 
+
+def _drift_warnings(groups: dict[str, list[MatrixCellResult]], count: int) -> list[str]:
     ordered_digests = sorted(groups)
     reference = groups[ordered_digests[0]][0]
     warnings = [
         (
             "WARNING: environment fingerprints differ; "
-            f"{len(groups)} distinct environments across {len(cells)} cells. "
+            f"{len(groups)} distinct environments across {count} cells. "
             "Runs will not be pooled as comparable."
         )
     ]
@@ -104,7 +110,7 @@ def aggregate_matrix_report(
         "cell_count": len(cells),
         "cells": [cell.to_payload() for cell in cells],
         "compatibility_warnings": warnings,
-        "compatible": len(digests) <= 1,
+        "compatible": not warnings,
         "fingerprint_digests": digests,
         "matrix_id": matrix_id,
         "schema": MATRIX_AGGREGATE_SCHEMA,
@@ -154,8 +160,7 @@ def write_matrix_reports(
         written["json"] = path
     if "markdown" in selected:
         path = output_dir / "markdown" / f"{safe_id}.matrix.md"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_matrix_markdown(payload), encoding="utf-8")
+        write_text(path, render_matrix_markdown(payload))
         written["markdown"] = path
     return written
 

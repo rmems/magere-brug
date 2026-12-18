@@ -19,6 +19,43 @@ from benchmarks.jsonio import json_safe, write_json
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
+def test_plot_outputs_replace_links_without_writing_through_them(tmp_path: Path) -> None:
+    from magere_eval.plot_reports import _write_summaries
+
+    target = tmp_path / "unrelated"
+    target.write_bytes(b"preserve")
+    names = ("json/plot-report.json", "json/plot-config.json", "csv/plot-report.csv",
+             "markdown/plot-report.md")
+    for name in names:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.symlink_to(target)
+    payload = {"plot_config": {"schema_version": 1}, "plot_config_sha256": "abc",
+               "sources": [], "cohorts": []}
+    written = _write_summaries(tmp_path, payload, b"{}", [{"metric": "a"}])
+    assert target.read_bytes() == b"preserve"
+    assert all(path.is_file(follow_symlinks=False) for path in written.values())
+    assert written["config"].read_bytes() == b"{}"
+
+
+def test_linked_report_directory_cannot_redirect_outputs(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    (tmp_path / "json").symlink_to(other, target_is_directory=True)
+    with pytest.raises(OSError, match="symlink"):
+        write_json(tmp_path / "json" / "result.json", {})
+    assert not list(other.iterdir())
+
+
+def test_failed_serialization_preserves_last_report(tmp_path: Path) -> None:
+    path = tmp_path / "report.json"
+    path.write_bytes(b"{}")
+    with pytest.raises(TypeError):
+        write_json(path, {"value": object()})
+    assert path.read_bytes() == b"{}"
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def _strict_load(path: Path) -> object:
     """Parse like a conforming JSON parser: bare NaN/Infinity are an error."""
 

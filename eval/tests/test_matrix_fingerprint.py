@@ -123,6 +123,15 @@ def test_drift_emits_concise_compatibility_warning() -> None:
     assert "Runs will be pooled" not in markdown
 
 
+def test_untracked_files_prevent_claiming_identical_code() -> None:
+    dirty = _snapshot(git_dirty=True, git_porcelain=" M tracked.py\n?? loader.py", git_diff="diff")
+    cells = [_cell("one", dirty), _cell("two", dirty)]
+    assert cells[0].fingerprint.repository.worktree_digest is None
+    report = aggregate_matrix_report(cells)
+    assert not report["compatible"]
+    assert "unverifiable" in render_matrix_markdown(report)
+
+
 def test_aggregate_references_digests_not_just_inline_fingerprints() -> None:
     cell = _cell("toy/fp16/lambada", _snapshot())
     report = aggregate_matrix_report([cell], matrix_id="single")

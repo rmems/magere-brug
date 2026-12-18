@@ -162,16 +162,39 @@ def _rows_from_experiment(
     return [row.to_report_row() for row in imported.rows]
 
 
+_SELECTION_KEYS = ("dataset", "split", "sample_ids")
+
+
+def _selection(*records: dict[str, Any]) -> dict[str, Any]:
+    """Collect optional sample settings without letting a nested value mask a conflict."""
+    settings: dict[str, Any] = {}
+    for record in records:
+        for source in (record, record.get("context")):
+            if not isinstance(source, dict):
+                continue
+            for key in _SELECTION_KEYS:
+                value = source.get(key)
+                if value is None:
+                    continue
+                if key in settings and settings[key] != value:
+                    raise CompareError(f"incompatible comparison context: {key}")
+                settings[key] = value
+    return settings
+
+
 def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]]:
     raw = _load_json_object(path)
     if isinstance(raw.get("results"), list):
         rows = _rows_from_experiment_import_report(path, raw)
+        settings = _selection(raw, raw.get("run", {}))
     else:
         rows = _rows_from_experiment(path, raw, arms)
+        settings = _selection(raw)
     identity = str(path.resolve())
     provenance = raw.get("provenance")
     for row in rows:
-        row["_input_report"] = identity
+        row.update(_selection(settings, row))
+        row["input_report"] = identity
         row["input_provenance"] = input_provenance(raw)
         if isinstance(provenance, dict):
             restore_identity(row, provenance, CompareError)
@@ -317,6 +340,8 @@ def _pair_block_entry(
         "block_index": block,
         "baseline_arm": baseline_arm,
         "treatment_arm": treatment_arm,
+        "baseline_input_report": base.get("input_report"),
+        "treatment_input_report": treat.get("input_report"),
         "input_provenance": _pair_provenance(base, treat),
     }
     _fill_metric_deltas(entry, base, treat)
@@ -332,8 +357,8 @@ def _pair_block_entry(
 
 def _require_matching_context(
     block: Any, base: dict[str, Any], treat: dict[str, Any]
-) -> None:
-    """Only compare observations with the same experiment context and metric definitions."""
+) -> dict[str, Any]:
+    """Check metric definitions and return the compatible sample selection."""
     context_keys = ("model_family", "tokens", "seed")
     mismatches = [
         key for key in (*context_keys, "schema") if base.get(key) != treat.get(key)
@@ -344,9 +369,18 @@ def _require_matching_context(
             + ", ".join(mismatches)
         )
     require_matching_experiment_id(block, base, treat, CompareError)
-    cross_file = any(base.get(k) != treat.get(k) for k in ("source_path", "_input_report"))
-    if cross_file and any(base.get(key) is None for key in context_keys):
+    if any(base.get(k) != treat.get(k) for k in ("source_path", "input_report")):
+        _require_independent_context(block, base, context_keys)
+    return _selection(base, treat)
+
+
+def _require_independent_context(
+    block: Any, row: dict[str, Any], context_keys: tuple[str, ...]
+) -> None:
+    if any(row.get(key) is None for key in context_keys):
         raise CompareError(f"insufficient comparison context for block={block}")
+    if row.get("schema") not in EXPERIMENT_SCHEMAS:
+        raise CompareError(f"missing or unknown comparison schema for block={block}")
 
 
 def _sort_key_block_arm(row: dict[str, Any]) -> tuple[Any, ...]:
@@ -387,7 +421,7 @@ def _build_by_block_rows(
             for arm in (baseline_arm, treatment_arm):
                 row = by_key[block, arm]
                 declared = declared or row.copy()
-                _require_matching_context(block, declared, row)
+                declared.update(_require_matching_context(block, declared, row))
                 for key in ("extra_experiment_id", "extra_issue"):
                     if row.get(key) is not None:
                         declared[key] = row[key]
@@ -407,13 +441,15 @@ def build_comparison(
     if baseline_arm == treatment_arm:
         raise CompareError("baseline and treatment arms must be different")
     arms = sorted({baseline_arm, treatment_arm})
-    sources = sorted({str(r.get("source_path")) for r in rows if r.get("source_path")})
+    sources = sorted({
+        str(source) for row in rows if (source := row.get("input_report") or row.get("source_path"))
+    })
     by_key = _index_rows_by_block_arm(rows)
     _require_both_arms(by_key, baseline_arm, treatment_arm)
     by_block = _build_by_block_rows(by_key, baseline_arm, treatment_arm)
     flat = sorted(rows, key=_sort_key_block_arm)
     return CompareResult(
-        rows=[_json_safe({k: v for k, v in row.items() if k != "_input_report"}) for row in flat],
+        rows=[_json_safe(row) for row in flat],
         by_block=[_json_safe(entry) for entry in by_block],
         sources=sources,
         arms=arms,

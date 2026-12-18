@@ -7,6 +7,7 @@ metric upstream can make a whole report unreadable to its consumers.
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -116,24 +117,28 @@ def test_json_safe_leaves_non_float_values_alone() -> None:
     assert json_safe(0.0) == 0.0
 
 
-def test_import_report_of_a_nan_metric_is_valid_json(tmp_path: Path) -> None:
-    """End-to-end: a NaN cosine upstream must not corrupt the import report."""
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_import_nonfinite_metric_is_unavailable_in_json_and_csv(tmp_path: Path, value: float) -> None:
+    """Non-finite observations must be unavailable in both output formats."""
     from magere_eval.experiment_import import import_experiment, write_import_reports
 
     payload = json.loads(
         (FIXTURES / "multiblock_metrics.sample.json").read_text(encoding="utf-8")
     )
-    payload["chain"]["per_block"][0]["expert_only"]["block_output_cosine"] = float("nan")
+    payload["chain"]["per_block"][0]["expert_only"]["block_output_cosine"] = value
     source = tmp_path / "nan-metrics.json"
     # json.dumps writes the NaN as a bare literal, matching a real upstream file.
     source.write_text(json.dumps(payload), encoding="utf-8")
 
     written = write_import_reports(
-        import_experiment(source), tmp_path, run_id="nan-import", formats=["json"]
+        import_experiment(source), tmp_path, run_id="nan-import"
     )
     report = _strict_load(written["json"])
     cosines = [row["block_output_cosine"] for row in report["results"]]
-    assert None in cosines, "the NaN cosine should have been written as null"
+    assert None in cosines
+    with written["csv"].open(newline="") as stream:
+        cells = [row["block_output_cosine"] for row in csv.DictReader(stream)]
+    assert [cell == "" for cell in cells] == [cosine is None for cosine in cosines]
 
 
 def test_benchmark_report_of_a_nan_metric_is_valid_json(tmp_path: Path) -> None:

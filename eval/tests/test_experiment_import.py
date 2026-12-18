@@ -341,6 +341,15 @@ def test_legacy_route_arm_labels_are_not_trial_ids(tmp_path: Path) -> None:
     assert paired.by_block[0]["delta_route_top1_agreement"] == 0
 
 
+def test_duplicate_gate_cannot_override_an_observed_failure(tmp_path) -> None:
+    raw = json.loads((FIXTURES / "route_preservation.sample.json").read_bytes())
+    raw["summary"].append({**raw["summary"][0], "observed": None, "status": "passed"})
+    path = tmp_path / "gates.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ExperimentImportError, match="duplicate"):
+        import_experiment(path)
+
+
 def test_import_route_preservation() -> None:
     path = FIXTURES / "route_preservation.sample.json"
     result = import_experiment(path)
@@ -423,6 +432,62 @@ def test_markdown_shows_the_only_shared_metric(tmp_path, metric, column) -> None
     path = write_comparison_reports(result, tmp_path, run_id="pair", formats=["markdown"])["markdown"]
     text = path.read_text()
     assert column in text and "1.0000" in text
+
+
+def _report_pair(tmp_path, schema=SCHEMA_MULTIBLOCK_V1):
+    paths = []
+    for index, arm in enumerate(("fp16_control", "expert_only")):
+        path = tmp_path / f"{arm}.json"
+        row = {"arm": arm, "model_family": "toy", "block_index": 0, "tokens": 32, "seed": 7,
+               "source_path": "metrics.json", "route_top1_agreement": 0.9 - index * 0.4}
+        run = {"schema": schema} if schema else {}
+        path.write_text(json.dumps({"run": run, "results": [row]}))
+        paths.append(path)
+    return paths
+
+
+@pytest.mark.parametrize("field,a,b", [
+    ("dataset", "piqa", "lambada"), ("split", "validation-a", "validation-b"),
+    ("sample_ids", ["a", "b"], ["a", "c"]),
+])
+@pytest.mark.parametrize("scope", ["row", "context", "run", "report"])
+def test_cross_report_inputs_must_agree(tmp_path, field, a, b, scope):
+    paths = _report_pair(tmp_path)
+    for path, value in zip(paths, [a, b], strict=True):
+        payload = json.loads(path.read_bytes())
+        row = payload["results"][0]
+        scopes = {"row": row, "context": row.setdefault("context", {}),
+                  "run": payload["run"], "report": payload}
+        scopes[scope][field] = value
+        path.write_text(json.dumps(payload))
+    with pytest.raises(CompareError, match=field):
+        build_comparison(load_experiment_rows(paths))
+
+
+def test_schema_required_only_for_independent_reports(tmp_path):
+    paths = _report_pair(tmp_path, schema=None)
+    with pytest.raises(CompareError, match="schema"):
+        build_comparison(load_experiment_rows(paths))
+    rows = [json.loads(path.read_bytes())["results"][0] for path in paths]
+    paths[0].write_text(json.dumps({"results": rows}))
+    assert len(build_comparison(load_experiment_rows(paths[:1])).by_block) == 1
+
+
+def test_comparison_reports_distinguish_identical_source_labels(tmp_path):
+    from magere_eval.compare import write_comparison_reports
+
+    paths = _report_pair(tmp_path)
+    result = build_comparison(load_experiment_rows(paths))
+    written = write_comparison_reports(result, tmp_path, run_id="pair", formats=["json", "csv", "markdown"])
+    report = json.loads(written["json"].read_bytes())
+    ids = {str(path.resolve()) for path in paths}
+    assert set(report["comparison"]["sources"]) == ids
+    assert {row["input_report"] for row in report["rows"]} == ids
+    assert {row["source_path"] for row in report["rows"]} == {"metrics.json"}
+    assert "Sources: 2" in written["markdown"].read_text()
+    with written["csv"].open(newline="") as stream:
+        pair = next(csv.DictReader(stream))
+    assert [pair[f"{arm}_input_report"] for arm in ("baseline", "treatment")] == list(map(str, paths))
 
 
 def test_write_import_reports() -> None:

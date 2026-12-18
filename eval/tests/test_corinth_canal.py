@@ -103,6 +103,16 @@ def test_parse_tick_telemetry() -> None:
     assert ticks.last_best_walker == 3
 
 
+def test_overflowing_summary_counts_use_observed_rows(tmp_path: Path) -> None:
+    summary = json.loads((RUN_DIR / "summary.json").read_bytes())
+    summary["metrics"].update(ticks_completed=1e999, latent_rows=1e999)
+    (tmp_path / "summary.json").write_text(json.dumps(summary))
+    for name in ("latent_telemetry.csv", "tick_telemetry.txt"):
+        (tmp_path / name).write_bytes((RUN_DIR / name).read_bytes())
+    run = load_corinth_canal(tmp_path)
+    assert run.ticks_completed == run.latent_rows == 4
+
+
 def test_load_run_directory() -> None:
     run = load_corinth_canal(RUN_DIR)
     assert run.experiment_id == "snn-telemetry-001"

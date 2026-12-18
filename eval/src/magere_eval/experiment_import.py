@@ -10,6 +10,7 @@ The importer preserves reported observations without running inference.
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import time
 from dataclasses import asdict, dataclass, field
@@ -157,7 +158,8 @@ def _as_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     except (TypeError, ValueError, OverflowError):
         # OverflowError: a JSON integer too large for a C double (e.g. 10**400).
         return None
@@ -200,18 +202,20 @@ def load_experiment_json(path: Path) -> dict[str, Any]:
     return raw
 
 
-def _summary_map(summary: list[Any]) -> dict[str, float]:
-    out: dict[str, float] = {}
+def _summary_maps(summary: list[Any]) -> tuple[dict[str, float], dict[str, Any]]:
+    observations: dict[str, float] = {}
+    statuses: dict[str, Any] = {}
     for item in summary:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or not item.get("name"):
             continue
-        name = item.get("name")
-        if not name:
-            continue
+        name = str(item["name"])
+        if name in statuses:
+            raise ExperimentImportError(f"duplicate route summary name {name!r}")
+        statuses[name] = item.get("status")
         observed = _as_float(item.get("observed"))
         if observed is not None:
-            out[str(name)] = observed
-    return out
+            observations[name] = observed
+    return observations, statuses
 
 
 def _scale_source_from_pack(pack: dict[str, Any] | None) -> str | None:
@@ -429,14 +433,6 @@ def import_multiblock_metrics(
     )
 
 
-def _summary_status_map(summary: list[Any]) -> dict[str, Any]:
-    return {
-        str(item.get("name")): item.get("status")
-        for item in summary
-        if isinstance(item, dict) and item.get("name")
-    }
-
-
 def _pilot_pack_version(pilot: dict[str, Any]) -> int | None:
     pack_meta = pilot.get("pack_metadata")
     if not isinstance(pack_meta, dict):
@@ -451,7 +447,7 @@ def _route_row(
     source_path: str,
     provenance: dict[str, Any],
 ) -> ImportedExperimentRow:
-    observed = _summary_map(summary)
+    observed, statuses = _summary_maps(summary)
     mode = str(pilot.get("mode") or "unknown")
     pack = {} if is_fp_control(mode, pilot.get("label")) else pilot
     pack_basename = pack.get("pack_basename")
@@ -480,7 +476,7 @@ def _route_row(
             "mode": mode,
             "produced_by": raw.get("produced_by"),
             "certification": raw.get("certification"),
-            "summary_status": _summary_status_map(summary),
+            "summary_status": statuses,
         },
     )
 

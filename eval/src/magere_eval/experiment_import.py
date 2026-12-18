@@ -387,10 +387,10 @@ def _row_from_arm_metrics(
         seconds=_as_float(metrics.get("seconds")),
         pack_basename=arm_pack.pack_name,
         extra={
-            "moe_output_cosine": metrics.get("moe_output_cosine"),
-            "residual_stream_cosine": metrics.get("residual_stream_cosine"),
-            "block_output_drift_relative_norm": metrics.get(
-                "block_output_drift_relative_norm"
+            "moe_output_cosine": _as_float(metrics.get("moe_output_cosine")),
+            "residual_stream_cosine": _as_float(metrics.get("residual_stream_cosine")),
+            "block_output_drift_relative_norm": _as_float(
+                metrics.get("block_output_drift_relative_norm")
             ),
             "decision": (ctx.decision or {}).get("decision") if ctx.decision else None,
             "experiment_id": ctx.provenance.get("issue"),

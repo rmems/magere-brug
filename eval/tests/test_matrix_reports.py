@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 
@@ -87,6 +88,7 @@ def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
         tmp_path,
         models=[{"name": "olmoe-1b-7b", "family": "olmoe"}],
         quantization=["fp16", "ternary"],
+        extra={"matrix_name": "**bold** _italic_ ~~deleted~~"},
     )
     matrix = load_experiment_matrix(path)
     output = tmp_path / "out"
@@ -110,6 +112,9 @@ def test_reports_include_individual_and_aggregate(tmp_path: Path) -> None:
     assert payload["matrix"]["cell_count"] == 2
     assert {row["quantization"] for row in payload["cells"]} == {"fp16", "ternary"}
     markdown = md_path.read_text(encoding="utf-8")
+    header = markdown.splitlines()[0]
+    assert html.unescape(header) == f"# Matrix comparison: {matrix.name}"
+    assert not set("*_~").intersection(header)
     assert "Mock results" in markdown
     assert "fixture results only" in markdown
     assert "| mock | completed |" in markdown

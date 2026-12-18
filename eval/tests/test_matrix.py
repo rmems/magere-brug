@@ -82,13 +82,12 @@ def test_cartesian_product_models_quants_datasets(tmp_path: Path) -> None:
 
 def test_per_model_and_quant_filtering(tmp_path: Path) -> None:
     path = mini_config(tmp_path)
-    matrix = load_experiment_matrix(
-        path,
-        extra_select=MatrixSelection(
-            models=frozenset({"olmoe-1b-7b"}),
-            quantization=frozenset({"awq"}),
-        ),
+    selection = MatrixSelection(
+        models=frozenset({"olmoe-1b-7b"}),
+        quantization=frozenset({"awq"}),
     )
+    with pytest.warns(UserWarning, match="olmoe-1b-7b has no fp16 baseline"):
+        matrix = load_experiment_matrix(path, extra_select=selection)
     assert len(matrix.cells) == 1
     assert matrix.cells[0].model.name == "olmoe-1b-7b"
     assert matrix.cells[0].quantization == "awq"
@@ -105,6 +104,13 @@ def test_family_filter_and_exclude(tmp_path: Path) -> None:
     matrix = load_experiment_matrix(path)
     assert {cell.model.family for cell in matrix.cells} == {"olmoe"}
     assert {cell.quantization for cell in matrix.cells} == {"fp16"}
+
+
+def test_baseline_warning_uses_only_selected_cells(tmp_path: Path) -> None:
+    path = mini_config(tmp_path, extra={"exclude": [{"model": "zaya-1", "quantization": "fp16"}]})
+    with pytest.warns(UserWarning, match="zaya-1 has no fp16 baseline for lambada") as caught:
+        load_experiment_matrix(path)
+    assert len(caught) == 1
 
 
 def test_empty_selection_raises(tmp_path: Path) -> None:

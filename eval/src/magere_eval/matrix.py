@@ -129,6 +129,7 @@ def expand_matrix(
         select,
         config.exclude,
     )
+    _warn_missing_baselines(selected, config.baseline_quantization)
     return ExperimentMatrix(
         name=config.matrix_name,
         seed=config.seed,
@@ -154,14 +155,7 @@ def _cartesian_cells(
     datasets = tuple(_resolve_dataset(raw, base_path) for raw in config.datasets)
     cells: list[MatrixCell] = []
     for model_cfg in config.models:
-        expanded = _cells_for_model(model_cfg, datasets, registry, default_quants)
-        if not any(cell.quantization == config.baseline_quantization for cell in expanded):
-            warnings.warn(
-                f"{model_cfg.name} has no {config.baseline_quantization} baseline. "
-                "Comparison metrics will be unavailable.",
-                stacklevel=2,
-            )
-        cells.extend(expanded)
+        cells.extend(_cells_for_model(model_cfg, datasets, registry, default_quants))
     return cells
 
 
@@ -331,6 +325,18 @@ BaselineKey = tuple[str, str, str, str | None, DatasetSpec]
 def baseline_key(cell: MatrixCell) -> BaselineKey:
     model = cell.model
     return model.name, model.family, model.backend, model.revision, cell.dataset
+
+
+def _warn_missing_baselines(cells: tuple[MatrixCell, ...], baseline: str) -> None:
+    available = {baseline_key(cell) for cell in cells if cell.quantization == baseline}
+    missing = {
+        (cell.model.name, cell.dataset.name) for cell in cells if baseline_key(cell) not in available
+    }
+    for model, dataset in sorted(missing):
+        warnings.warn(
+            f"{model} has no {baseline} baseline for {dataset}. Comparison metrics will be unavailable.",
+            stacklevel=3,
+        )
 
 
 def index_baselines(

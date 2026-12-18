@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import random
 from dataclasses import asdict, dataclass, replace
@@ -19,6 +20,7 @@ from benchmarks.matrix import (
     MatrixError,
     RetryPolicy,
     assert_compatible,
+    canonical_dumps,
     inputs_checksum,
     sha256_hex,
 )
@@ -157,6 +159,22 @@ def execute_cell(
     }
 
 
+def _loaded_checksum(dataset: LoadedDataset) -> str:
+    """Identify the rows scored, independently of whether the Hub cache was hit."""
+    meta = dataset.metadata
+    origin = (
+        meta.get("hf_id"),
+        meta.get("hf_subset"),
+        dataset.spec.split,
+        meta.get("resolved_revision"),
+        bool(meta.get("fallback")),
+    )
+    digest = hashlib.sha256(canonical_dumps(origin).encode())
+    for row in dataset.records:
+        digest.update(canonical_dumps(row.to_payload()).encode())
+    return digest.hexdigest()
+
+
 def _dataset_for(
     identity: CellIdentity,
     loaded: dict[DatasetSpec, tuple[LoadedDataset, str | None]],
@@ -168,8 +186,10 @@ def _dataset_for(
         return cached
     try:
         resolved = resolve_dataset(spec, base_path)
-        digest = inputs_checksum(resolved)
+        digest = inputs_checksum(resolved) if resolved.has_local_input else None
         dataset = default_dataset_registry().loader_for(resolved.source).load(resolved)
+        if not resolved.has_local_input:
+            digest = _loaded_checksum(dataset)
         loaded[spec] = dataset, digest
     except (FileNotFoundError, KeyError, ValueError) as exc:
         raise MatrixError(
@@ -331,7 +351,16 @@ def _run_cell(
             raise RuntimeError("injected cell failure")
         dataset, digest = _dataset_for(identity, loaded, ctx.config_dir)
         payload = execute_cell(identity, dataset)
-        if identity.dataset.has_local_input and inputs_checksum(identity.dataset) != digest:
+        if not identity.dataset.has_local_input:
+            payload.update(
+                dataset_load_source=dataset.metadata.get("source"),
+                dataset_hf_id=dataset.metadata.get("hf_id"),
+                dataset_hf_subset=dataset.metadata.get("hf_subset"),
+                dataset_resolved_revision=dataset.metadata.get("resolved_revision"),
+                dataset_fallback=bool(dataset.metadata.get("fallback")),
+                inputs_checksum=digest,
+            )
+        elif inputs_checksum(identity.dataset) != digest:
             raise MatrixError("dataset changed during evaluation")
         _atomic_write_json(artifact, payload)
         ctx.hooks.on_commit(CommitPoint.RESULT_COMMIT, cell_id)

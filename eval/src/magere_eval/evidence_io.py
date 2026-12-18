@@ -246,7 +246,7 @@ def _unguard(value: str | None) -> str:
 
 def _md_escape(text: str) -> str:
     text = text.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
-    return markdown_text(text).replace("*", "&#42;").replace("~", "&#126;").replace("_", "&#95;")
+    return markdown_text(text).replace("_", "&#95;")
 
 
 def _md_split(line: str) -> list[str]:

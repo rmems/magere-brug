@@ -173,21 +173,42 @@ def test_hub_results_are_rechecked_on_resume(tmp_path, monkeypatch) -> None:
     from benchmarks.matrix_runner import run_matrix
     from tests.journal_fixtures import write_matrix_config
 
-    calls = []
+    snapshots = [
+        ("jsonl", "local", True, "fixture"),
+        ("hf", "a" * 40, False, "fixture"),
+        ("hf", "b" * 40, False, "fixture"),
+        ("hf_cache", "b" * 40, False, "fixture"),
+        ("hf", "b" * 40, False, "changed"),
+    ]
+    pending = iter(snapshots)
 
-    def load(self, spec):
-        calls.append(spec.name)
-        return LoadedDataset(spec, [DatasetRecord("q", "a")], {"fallback": len(calls) == 1})
+    def load(spec, **kwargs):
+        source, revision, fallback, prompt = next(pending)
+        metadata = {"source": source, "resolved_revision": revision, "fallback": fallback}
+        if not fallback:
+            metadata.update(hf_id="owner/toy", hf_subset="subset")
+        return [DatasetRecord(prompt, "a")], metadata
 
-    monkeypatch.setattr("benchmarks.datasets.HuggingFaceDatasetLoader.load", load)
+    monkeypatch.setattr("benchmarks.dataset_support.load_with_fallback", load)
     config = write_matrix_config(tmp_path, quantization=["fp16"])
     raw = json.loads(config.read_bytes())
-    raw["datasets"] = [{"name": "toy", "source": "hf", "hf_id": "owner/toy"}]
+    raw["datasets"] = [{"name": "lambada", "source": "lambada", "revision": "main"}]
     config.write_text(json.dumps(raw))
-    for _ in range(2):
+    digests = []
+    for source, revision, fallback, _ in snapshots:
         result = run_matrix(config, tmp_path / "reports")
         assert result.aggregate["counts"]["succeeded"] == 1
-    assert calls == ["toy", "toy"]
+        (status,) = result.statuses.values()
+        artifact = json.loads(Path(status.artifact_path).read_bytes())
+        assert artifact["inputs_checksum"] == status.inputs_checksum
+        assert artifact["dataset_load_source"] == source
+        assert artifact["dataset_hf_id"] == (None if fallback else "owner/toy")
+        assert artifact["dataset_hf_subset"] == (None if fallback else "subset")
+        assert artifact["dataset_resolved_revision"] == revision
+        assert artifact["dataset_fallback"] is fallback
+        digests.append(status.inputs_checksum)
+    assert digests[2] == digests[3]  # Same snapshot via cache.
+    assert len(set(digests)) == 4
 
 
 def test_journal_minimum_sample_count_changes_identity() -> None:

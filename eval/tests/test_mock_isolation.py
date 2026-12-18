@@ -38,6 +38,12 @@ def test_versioned_metric_rejects_boolean_value(value) -> None:
         load_evidence(payload)
 
 
+def test_legacy_choice_entropy_is_not_router_telemetry() -> None:
+    record = load_evidence({"metrics": {"accuracy": 0.5, "routing_entropy": 0.693}})
+    assert record.metric("routing_entropy").status is MetricStatus.UNAVAILABLE
+    assert record.metric("accuracy").value == 0.5
+
+
 def test_truncated_evidence_csv_is_not_an_empty_record(tmp_path: Path) -> None:
     from magere_eval.evidence_io import read_evidence_csv, write_evidence_csv
 

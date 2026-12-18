@@ -126,6 +126,13 @@ def test_canonical_input_in_run_dir_pulls_siblings(name: str) -> None:
     assert run.run_manifest is not None
 
 
+def test_standalone_summary_is_classified_by_content(tmp_path: Path) -> None:
+    source = FIXTURES / "corinth_canal.sample.json"
+    path = tmp_path / "summary.json"
+    path.write_bytes(source.read_bytes())
+    assert load_corinth_canal(path).routing_entropy == load_corinth_canal(source).routing_entropy == 0.8175
+
+
 def test_missing_path_is_skipped() -> None:
     assert try_load_corinth_canal(FIXTURES / "does-not-exist") is None
     assert CorinthCanalArtifact.try_from_path(FIXTURES / "does-not-exist") is None

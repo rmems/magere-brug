@@ -346,7 +346,7 @@ _LEGACY_METRICS: dict[str, tuple[str, str, str, MetricProvenance]] = {
     "throughput": ("throughput", "tokens/s", "tokens processed per second of fixture time", MetricProvenance.PRESET),
     "latency_ms": ("latency_ms", "ms", "fixture time per record", MetricProvenance.PRESET),
     "vram_gb": ("vram_gb", "GB", "fixture memory preset", MetricProvenance.PRESET),
-    "routing_entropy": ("routing_entropy", "nats", "entropy of the output-choice distribution", MetricProvenance.MOCK_COMPUTED),
+    "routing_entropy": ("routing_entropy", "nats", "entropy of the routing distribution", MetricProvenance.MOCK_COMPUTED),
 }
 _SENTINEL_FIELDS = frozenset({"accuracy", "routing_entropy"})
 _SMOKE_TO_CANONICAL = {
@@ -408,7 +408,8 @@ def _untrusted_legacy_fields(payload: Mapping[str, Any], raw: Mapping[str, Any])
     and 0.0 perplexity/throughput/latency for an empty dataset. A legacy payload
     cannot tell those from real zeros, so they are dropped, not reported.
     """
-    untrusted: set[str] = set()
+    # Legacy cells used this slot for answer choices without router provenance.
+    untrusted = {"routing_entropy"}
     if raw.get("accuracy") == 0 and raw.get("routing_entropy") == 0:
         untrusted |= _SENTINEL_FIELDS
     if payload.get("sample_count") == 0:

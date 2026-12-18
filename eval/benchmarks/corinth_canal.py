@@ -168,13 +168,10 @@ def parse_run_manifest(path: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _is_run_member(path: Path) -> bool:
-    if path.name == CANONICAL_LATENT_CSV:
-        siblings = (CANONICAL_SUMMARY, CANONICAL_MANIFEST)
-    elif path.name in (CANONICAL_SUMMARY, CANONICAL_MANIFEST):
-        siblings = (CANONICAL_LATENT_CSV, CANONICAL_SUMMARY)
-    else:
-        return False
-    return any((path.parent / name).is_file() for name in siblings)
+    members = {CANONICAL_LATENT_CSV, CANONICAL_SUMMARY, CANONICAL_MANIFEST}
+    return path.name in members and any(
+        (path.parent / name).is_file() for name in members - {path.name}
+    )
 
 
 @dataclass(frozen=True)

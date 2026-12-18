@@ -13,6 +13,7 @@ from typing import Any, BinaryIO
 
 from benchmarks.dataset_cache_models import CacheValidationError
 from benchmarks.dataset_hf_pin import (
+    HUB_TRANSPORT_ERRORS,
     dataset_source_uri,
     is_commit_sha,
     prepared_cache_dir,
@@ -346,8 +347,7 @@ def _hit_metadata(
 def _remote_commit(spec: MappedHfSpec) -> str | None:
     """Current Hub commit for a movable revision.
 
-    ``None`` means the Hub client is not installed, so the caller keeps a
-    validated cache instead of failing closed in offline-style environments.
+    Return None only for missing Hub support or a transport failure.
     """
     probe = DatasetSpec(
         name=spec.name,
@@ -358,7 +358,7 @@ def _remote_commit(spec: MappedHfSpec) -> str | None:
     )
     try:
         return resolve_dataset_revision(probe)
-    except (ImportError, OSError, RuntimeError, ValueError):
+    except (ImportError, ConnectionError, TimeoutError):
         return None
 
 
@@ -407,9 +407,7 @@ def _load_hf_rows(spec: MappedHfSpec, revision: str | None) -> Iterable[Any]:
         kwargs["revision"] = revision
     try:
         return _call_hf_loader(loader, spec, kwargs)
-    except (ImportError, TypeError, ValueError):
-        raise
-    except Exception as exc:
+    except HUB_TRANSPORT_ERRORS as exc:
         raise HubUnavailableError(
             f"failed to load Hugging Face dataset {spec.hf_id}: {exc}"
         ) from exc

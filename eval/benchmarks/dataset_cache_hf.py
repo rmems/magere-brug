@@ -17,6 +17,7 @@ from benchmarks.dataset_hf_pin import (
     resolve_dataset_revision,
 )
 from benchmarks.dataset_jsonl import row_as_dict
+from benchmarks.dataset_validation import validate_record
 from benchmarks.dataset_support import catalog_entry, mapper_for, resolve_cache_dir
 from benchmarks.dataset_types import (
     DatasetRecord,
@@ -92,9 +93,7 @@ def record_from_row(
     return record
 
 
-def hf_license(spec: DatasetSpec, dataset: Any) -> str | None:
-    if spec.upstream_license:
-        return spec.upstream_license
+def hf_license(dataset: Any) -> str | None:
     info = getattr(dataset, "info", None)
     if info is None:
         return None
@@ -102,29 +101,21 @@ def hf_license(spec: DatasetSpec, dataset: Any) -> str | None:
     return license_id if license_id else None
 
 
-def _empty_prompt_allowed(spec: DatasetSpec) -> bool:
-    entry = catalog_entry(spec.name)
-    return entry is not None and entry.task is TaskKind.LANGUAGE_MODELING
-
-
-def _mapped_hf_row(
-    row: Any, spec: DatasetSpec, *, allow_empty_prompt: bool
-) -> DatasetRecord | None:
+def _mapped_hf_row(row: Any, spec: DatasetSpec, task: TaskKind) -> DatasetRecord | None:
     mapped = mapper_for(spec.name)(row_as_dict(row))
     if mapped is None:
         return None
-    validate_dataset_record(mapped, allow_empty_prompt=allow_empty_prompt)
+    validate_dataset_record(mapped, allow_empty_prompt=task is TaskKind.LANGUAGE_MODELING)
+    validate_record(mapped, task, spec.name)
     return mapped
 
 
 def _collect_hf_records(
-    dataset: Any, spec: DatasetSpec, allow_empty_prompt: bool
+    dataset: Any, spec: DatasetSpec, task: TaskKind
 ) -> list[DatasetRecord]:
     records: list[DatasetRecord] = []
     for row in dataset:
-        mapped = _mapped_hf_row(
-            row, spec, allow_empty_prompt=allow_empty_prompt
-        )
+        mapped = _mapped_hf_row(row, spec, task)
         if mapped is not None:
             records.append(mapped)
     return records
@@ -141,12 +132,13 @@ def fetch_huggingface_dataset(spec: DatasetSpec) -> FetchResult:
         resolved_revision,
         resolve_cache_dir(spec),
     )
-    allow_empty_prompt = _empty_prompt_allowed(spec)
-    records = _collect_hf_records(dataset, spec, allow_empty_prompt)
+    entry = catalog_entry(spec.name)
+    task = entry.task if entry is not None else TaskKind.GENERIC
+    records = _collect_hf_records(dataset, spec, task)
     return FetchResult(
         records=records,
         source_uri=huggingface_source_uri(spec, resolved_revision=resolved_revision),
         resolved_revision=resolved_revision,
-        upstream_license=normalize_license(hf_license(spec, dataset)),
-        allow_empty_prompt=allow_empty_prompt,
+        upstream_license=normalize_license(hf_license(dataset)),
+        allow_empty_prompt=task is TaskKind.LANGUAGE_MODELING,
     )

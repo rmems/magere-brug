@@ -17,6 +17,7 @@ from benchmarks.dataset_cache import (
     MANIFEST_FILENAME,
     RECORDS_FILENAME,
     CacheMode,
+    CacheMissError,
     CacheValidationError,
     DatasetCache,
     FetchResult,
@@ -159,6 +160,43 @@ def test_quarantine_note_does_not_open_rejected_fifo(tmp_path) -> None:
     assert (wrapper / "quarantine.json").is_file()
 
 
+@pytest.mark.parametrize("problem", [FileNotFoundError("bad pin"), RuntimeError("bad checksum")])
+def test_invalid_hub_data_does_not_select_fixtures(tmp_path, monkeypatch, problem) -> None:
+    from benchmarks.piqa.loader import PIQALoader
+
+    def invalid(*args, **kwargs):
+        raise problem
+
+    spec = DatasetSpec("piqa", source="piqa", revision="d" * 40, cache_dir=str(tmp_path))
+    monkeypatch.setattr(dataset_mapped_cache, "hf_load_dataset", invalid)
+    with pytest.raises(type(problem), match=str(problem)):
+        PIQALoader().load(spec)
+
+
+def test_generic_hub_cache_only_publishes_valid_task_rows_and_upstream_license(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from benchmarks.datasets import HuggingFaceDatasetLoader
+
+    class Split(list):
+        info = SimpleNamespace(license="upstream")
+
+    samples = Split([{"prompt": "p", "choices": ["a", "b"], "answer_index": 0}])
+    monkeypatch.setattr(dataset_cache_hf, "hf_load_dataset", lambda **kwargs: samples)
+    spec = DatasetSpec("piqa", source="hf", hf_id="owner/example", cache_dir=str(tmp_path),
+                       cache_root=str(tmp_path), revision="a" * 40, cache_mode="online", min_samples=1)
+    loader = HuggingFaceDatasetLoader()
+    first = loader.load(replace(spec, upstream_license="override"))
+    assert first.metadata["dataset_upstream_license"] == "override"
+    samples[:] = [{"prompt": "missing choices"}]
+    with pytest.raises(ValueError, match="choices"):
+        loader.load(replace(spec, revision="b" * 40))
+    monkeypatch.setattr(dataset_cache_hf, "hf_load_dataset", _offline)
+    cached = loader.load(replace(spec, cache_mode="offline"))
+    assert cached.metadata["dataset_upstream_license"] == "upstream"
+    with pytest.raises(CacheMissError):
+        loader.load(replace(spec, revision="b" * 40, cache_mode="offline"))
+
+
 def test_hub_transport_failure_keeps_cache(tmp_path, monkeypatch) -> None:
     class Timeout(Exception):
         pass
@@ -167,7 +205,7 @@ def test_hub_transport_failure_keeps_cache(tmp_path, monkeypatch) -> None:
         def dataset_info(self, *args, **kwargs):
             raise Timeout
 
-    monkeypatch.setattr(dataset_hf_pin, "_TRANSPORT_ERRORS", (Timeout,))
+    monkeypatch.setattr(dataset_hf_pin, "HUB_TRANSPORT_ERRORS", (Timeout,))
     monkeypatch.setattr(dataset_hf_pin, "HfApi", Hub)
     spec = MappedHfSpec("toy", "owner/toy", None, "test", cache_dir=tmp_path)
     cache = dataset_mapped_cache

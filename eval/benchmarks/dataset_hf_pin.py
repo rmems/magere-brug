@@ -15,9 +15,9 @@ try:
     from httpx import TransportError
 except ImportError:
     HfApi = None
-    _TRANSPORT_ERRORS = ()
+    HUB_TRANSPORT_ERRORS = (ConnectionError, TimeoutError)
 else:
-    _TRANSPORT_ERRORS = (TransportError,)
+    HUB_TRANSPORT_ERRORS = (ConnectionError, TimeoutError, TransportError)
 
 
 _COMMIT_SHA = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
@@ -53,8 +53,8 @@ def resolve_dataset_revision(spec: DatasetSpec) -> str:
         raise ValueError(f"hf dataset {spec.name!r} is missing hf_id")
     try:
         resolved = HfApi().dataset_info(spec.hf_id, revision=revision).sha
-    except _TRANSPORT_ERRORS as exc:
-        raise OSError(f"cannot reach the Hub for {spec.hf_id}") from exc
+    except HUB_TRANSPORT_ERRORS as exc:
+        raise ConnectionError(f"cannot reach the Hub for {spec.hf_id}") from exc
     if not isinstance(resolved, str) or not _COMMIT_SHA.fullmatch(resolved):
         raise ValueError(
             f"Hugging Face returned an invalid commit SHA for {spec.hf_id!r}: "

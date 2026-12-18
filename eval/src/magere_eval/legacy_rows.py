@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from magere_eval.legacy_metrics import context_source_path
 from magere_eval.legacy_schema import (
     EXPERIMENT_METRICS, EXPERIMENT_SCHEMAS, SCHEMA_MULTIBLOCK_V1,
     declared_schema_version, is_supported_schema_version, restore_identity,
@@ -25,7 +26,7 @@ def normalized_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
         if row.get("schema", raw["run"]["schema"]) != raw["run"]["schema"]:
             raise ValueError(f"{path}: results[{index}] schema differs from run schema")
         normalized = {"schema": raw["run"]["schema"], **row}
-        normalized.setdefault("source_path", str(path))
+        normalized["source_path"] = context_source_path(row, path)
         normalized.update(sample_selection(ValueError, raw, raw["run"], row))
         if isinstance(raw.get("provenance"), dict):
             restore_identity(normalized, raw["provenance"])

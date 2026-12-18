@@ -135,7 +135,8 @@ def test_plot_rejects_conflicting_report_provenance(tmp_path, key):
         report(_write_raw(tmp_path, "mismatch.json", raw), tmp_path)
 
 
-def test_declared_gap_stays_with_its_observation_context(tmp_path):
+@pytest.mark.parametrize("source_label", [None, "", " \t", "\x00\r\n", 0])
+def test_declared_gap_stays_with_its_observation_context(tmp_path, source_label):
     raw = _normalized([
         {"arm": "expert_only", "block_index": block, "route_top1_agreement": 0.4,
          "context": {"mode": "legacy"}, "split": "test"}
@@ -143,6 +144,7 @@ def test_declared_gap_stays_with_its_observation_context(tmp_path):
     ])
     raw["run"].update(blocks=[0, 1, 2], arms=["expert_only"])
     raw["results"][0]["seed"] = None  # Same context as the omitted seed at block 2.
+    raw["results"][1]["source_path"] = source_label
     _, payload = report(_write_raw(tmp_path, "gap.json", raw), tmp_path)
     cohort, = payload["cohorts"]
     route = next(m for m in cohort["metrics"] if m["name"] == "route_top1_agreement")

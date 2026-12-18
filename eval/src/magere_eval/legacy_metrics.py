@@ -57,7 +57,7 @@ def _legacy_context(row: dict[str, Any], raw: dict[str, Any], path: Path) -> dic
         "tokens": row.get("tokens"),
         "seed": row.get("seed"),
         "schema": _schema_name(row, raw),
-        "source_path": _context_source_path(row, path),
+        "source_path": context_source_path(row, path),
         "declared_context": row.get("context"),
     }
     for key in CONTEXT_KEYS:
@@ -73,12 +73,14 @@ def _schema_name(row: dict[str, Any], raw: dict[str, Any]) -> Any:
     return row.get("schema", run.get("schema"))
 
 
-def _context_source_path(row: dict[str, Any], path: Path) -> str:
+def context_source_path(row: dict[str, Any], path: Path) -> str:
     """Provenance label for cohort identity. This value is never opened."""
     supplied = row.get("source_path")
-    if not isinstance(supplied, str) or not supplied.strip():
-        supplied = str(path)
-    return supplied.replace("\x00", "").replace("\r", " ").replace("\n", " ")
+    if isinstance(supplied, str):
+        label = supplied.replace("\x00", "").replace("\r", " ").replace("\n", " ")
+        if label.strip():
+            return label
+    return str(path).replace("\r", " ").replace("\n", " ")
 
 
 def _legacy_metrics(row: dict[str, Any], raw: dict[str, Any]) -> list[PreparedMetric]:

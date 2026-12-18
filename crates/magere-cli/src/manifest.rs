@@ -200,8 +200,8 @@ impl Manifest {
         const VALID_QUANT_METHODS: &[&str] = &["gguf", "ternary", "binary", "none"];
         const VALID_ARCHITECTURES: &[&str] = &["dense", "moe"];
 
-        if self.metadata.schema_version < 1 {
-            return Err("schema_version must be >= 1".to_string());
+        if self.metadata.schema_version != 1 {
+            return Err("metadata.schema_version must be 1".to_string());
         }
 
         if self.metadata.created_at.is_empty() {
@@ -406,8 +406,12 @@ mod tests {
             }
         }"#;
 
-        let manifest = Manifest::from_json(json).unwrap();
+        let mut manifest = Manifest::from_json(json).unwrap();
         assert!(manifest.validate().is_ok());
+        for version in [0, 2] {
+            manifest.metadata.schema_version = version;
+            assert!(manifest.validate().unwrap_err().contains("schema_version"));
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ from pathlib import Path
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from check_required_fields import check_manifest
 from inspect_safetensors import SafetensorsInspector, SafetensorsManifestBuilder
 from register_gguf import GGUFInspector, GGUFManifestBuilder
 
@@ -71,16 +72,11 @@ class TestManifestLoading:
         assert manifest_json["metadata"]["schema_version"] == 1
         assert manifest_json["model"]["slug"] == "test_model"
 
-    def test_invalid_manifest_fails_validation(self):
-        """Test that invalid manifest fails validation."""
-        # Missing required fields
-        invalid_manifest = {
-            "metadata": {
-                "schema_version": 0,  # Invalid: must be >= 1
-            }
-        }
-        
-        assert invalid_manifest["metadata"]["schema_version"] < 1
+    @pytest.mark.parametrize("version", [0, 2, True, "1"])
+    def test_invalid_manifest_version(self, tmp_path, version):
+        path = tmp_path / "manifest.json"
+        path.write_text(json.dumps({"metadata": {"schema_version": version}}))
+        assert any("schema_version" in error for error in check_manifest(str(path)))
 
 
 class TestChecksum:

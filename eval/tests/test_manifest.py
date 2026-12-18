@@ -88,6 +88,15 @@ def test_load_from_file() -> None:
         tmp_path.unlink()
 
 
+@pytest.mark.parametrize("extension", ["json", "yaml"])
+def test_reject_unsupported_eval_version(tmp_path: Path, extension: str) -> None:
+    sample = Path(__file__).resolve().parents[1] / "configs" / "manifests" / f"gguf.sample.{extension}"
+    path = tmp_path / sample.name
+    path.write_text(sample.read_text().replace("1.0.0", "99.0.0"))
+    with pytest.raises(ValidationError, match="manifest_version"):
+        load_manifest(path)
+
+
 def test_invalid_manifest_missing_model_name() -> None:
     bad = {"manifest_version": "1.0.0", "source_artifact": {"format": "gguf"}}
     with pytest.raises(ValidationError):

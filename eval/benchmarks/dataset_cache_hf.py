@@ -55,7 +55,7 @@ def load_hf_split(
     if hf_load_dataset is None:
         raise ImportError(
             "datasets is required for Hugging Face sources; "
-            "install with `pip install datasets`"
+            "run with `uv run --frozen --extra hub` from eval/"
         )
     if not is_commit_sha(revision):
         raise ValueError(

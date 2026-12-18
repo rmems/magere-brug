@@ -12,6 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+hub = ["datasets>=5,<6", "huggingface-hub>=1,<2"]
 plots = ["matplotlib>=3.10,<4"]
 
 [dependency-groups]

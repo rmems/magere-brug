@@ -40,6 +40,16 @@ def _native_manifest(source: str) -> dict:
     }
 
 
+@pytest.mark.parametrize("version", [2, True, "1", 1.0])
+def test_native_version_requires_supported_integer(tmp_path: Path, version: object) -> None:
+    native = _native_manifest("model.gguf")
+    native["metadata"]["schema_version"] = version
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    with pytest.raises(ValueError, match="schema_version|unsupported Magere-Brug manifest version"):
+        load_manifest(path)
+
+
 def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
     (tmp_path / "manifests").mkdir()
     (tmp_path / "handoff").mkdir()

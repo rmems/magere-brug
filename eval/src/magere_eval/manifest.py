@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from enum import Enum
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
@@ -100,7 +100,7 @@ class BenchmarkLinkage(BaseModel):
 
 
 class ModelManifest(BaseModel):
-    manifest_version: str = "1.0.0"
+    manifest_version: Literal["1.0.0"] = "1.0.0"
     model_name: str
     model_family: str | None = None
     source_artifact: SourceArtifact
@@ -170,7 +170,7 @@ class _NativeArtifact(BaseModel):
 
 
 class _NativeMetadata(BaseModel):
-    schema_version: int
+    schema_version: int = Field(strict=True)
     manifest_id: str
 
 

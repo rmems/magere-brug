@@ -20,8 +20,8 @@
       "properties": {
         "schema_version": {
           "type": "integer",
-          "description": "Schema version for backwards compatibility",
-          "minimum": 1
+          "description": "Supported native manifest version",
+          "const": 1
         },
         "created_at": {
           "type": "string",

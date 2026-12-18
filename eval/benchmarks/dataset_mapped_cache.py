@@ -383,7 +383,7 @@ def _require_hf_loader() -> Callable[..., Any]:
     if hf_load_dataset is None:
         raise ImportError(
             "datasets is required for Hugging Face sources; "
-            "install with `pip install datasets`"
+            "run with `uv run --frozen --extra hub` from eval/"
         )
     return hf_load_dataset
 

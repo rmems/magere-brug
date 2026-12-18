@@ -34,7 +34,7 @@ def resolve_dataset_revision(spec: DatasetSpec) -> str:
     if HfApi is None:
         raise ImportError(
             "huggingface_hub is required to resolve Hugging Face revisions; "
-            "install with `pip install datasets`"
+            "run with `uv run --frozen --extra hub` from eval/"
         )
     if not spec.hf_id:
         raise ValueError(f"hf dataset {spec.name!r} is missing hf_id")

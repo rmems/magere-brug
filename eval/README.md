@@ -34,6 +34,8 @@ bash scripts/run_smoke_benchmark.sh configs/manifests/safetensors_hf.sample.json
 
 The first argument can be a native model manifest, a JSON or YAML evaluation
 manifest, or a [registration handoff](../docs/ARCHITECTURE.md#registration-and-handoffs).
+Native manifests require `metadata.schema_version` equal to `1`. Evaluation
+manifests use `manifest_version` equal to `"1.0.0"` by default.
 The sample supplies a Hugging Face repository ID. No weights are downloaded.
 Use relative local paths under the native manifest directory. For handoffs,
 keep the original manifest under the registration root or pass the original
@@ -61,6 +63,13 @@ an array and CSV uses a comma-separated field.
 uv run --frozen python scripts/run_matrix.py --config configs/matrix.sample.json --output-dir reports/journal
 uv run --frozen python scripts/run_matrix.py --config configs/matrix/corinth_canal.sample.toml --output-dir reports/classic
 ```
+
+For Hugging Face datasets, install the locked clients with
+`uv sync --frozen --extra hub` and keep `--extra hub` on `uv run` commands.
+For example, use `uv run --frozen --extra hub python scripts/run_matrix.py --config "$config"`
+with your Hub dataset config. The bundled examples work without this extra.
+Named datasets can fall back to bundled samples when the Hub is unavailable.
+Check `dataset_fallback` and `dataset_resolved_revision` in each cell report.
 
 Use separate `--output-dir` paths for independent campaigns. For journal
 runs set the seed and selected datasets in the config. Both runners use

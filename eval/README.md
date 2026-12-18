@@ -22,7 +22,9 @@ and unreported metrics remain unset.
 
 The comparison command reads raw JSON or a normalized import. It pairs
 `fp16_control` with `expert_only` by block and reports treatment minus
-control. Set `--baseline-arm` and `--treatment-arm` for other names. The
+control. When combining files, the declared experiment IDs and issues must
+agree. The reports mark comparisons that include fixture data.
+Set `--baseline-arm` and `--treatment-arm` for other names. The
 control carries no quantized artifact metadata. Use `--no-plots` with the
 plotting command to generate summaries without Matplotlib.
 
@@ -43,7 +45,9 @@ or pass it directly. Hub-only handoffs need just the emitted copy.
 A generated artifact marked successful or partial needs a local file. If
 none of those files exists, the check fails even when the original source is
 available. Planned outputs allow a source check. Binary outputs and formats
-without a matching mock profile receive metadata checks only.
+without a matching mock profile receive metadata checks only. For example,
+the OLMoE GGUF control uses the FP16 mock profile. The 6-bit DeepSeek GGUF
+has no matching profile, so the smoke check leaves perplexity unset.
 
 Smoke verifies metadata and availability. For supported profiles the mock
 adapter computes perplexity from token log probabilities over each document.
@@ -55,7 +59,8 @@ measurements unavailable or unsupported.
 For comparisons, include the baseline profile (by default `fp16`) for
 each model and dataset. You can also run a single profile. Without a
 matching baseline, comparison metrics stay unset. Likelihood-only datasets
-contribute perplexity and are excluded from mean accuracy. Family summaries
+contribute perplexity and are excluded from mean accuracy. Generation-only
+predictions without token likelihoods leave perplexity unset. Family summaries
 list the execution kinds of completed cells in `execution_kinds`. JSON uses
 an array and CSV uses a comma-separated field.
 
@@ -68,7 +73,10 @@ For Hugging Face datasets, install the locked clients with
 `uv sync --frozen --extra hub` and keep `--extra hub` on `uv run` commands.
 For example, use `uv run --frozen --extra hub python scripts/run_matrix.py --config "$config"`
 with your Hub dataset config. The bundled examples work without this extra.
+The named PIQA default uses the Parquet conversion of `ybisk/piqa` pinned in
+the dataset catalog. An explicit revision takes precedence.
 Named datasets can fall back to bundled samples when the Hub is unavailable.
+Split expressions require matching Hub or cached rows.
 Check `dataset_fallback` and `dataset_resolved_revision` in each cell report.
 
 Use separate `--output-dir` paths for independent campaigns. For journal

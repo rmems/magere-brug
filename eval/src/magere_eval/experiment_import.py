@@ -17,11 +17,13 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from magere_eval.legacy_schema import (
+    SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1, SCHEMA_VERSION_KEYS,
+    declared_schema_version, is_supported_schema_version,
+)
+from magere_eval.legacy_values import multiblock_layout
 from magere_eval.report_id import validate_run_id
 
-
-SCHEMA_MULTIBLOCK_V1 = "magere_eval.multiblock_metrics.v1"
-SCHEMA_ROUTE_PRESERVATION_V1 = "magere_eval.route_preservation.v1"
 
 #: Arm name of the unquantized control that every treatment is compared against.
 FP_CONTROL_ARM = "fp16_control"
@@ -85,6 +87,7 @@ class ImportedExperimentRow:
             "mode",
             "decision",
             "experiment_id",
+            "issue",
         ):
             if key in extra:
                 row[f"extra_{key}"] = extra[key]
@@ -99,6 +102,8 @@ class ExperimentImportResult:
     rows: list[ImportedExperimentRow]
     provenance: dict[str, Any] = field(default_factory=dict)
     decision: dict[str, Any] | None = None
+    blocks: list[int] | None = None
+    arms: tuple[str, ...] = ()
 
     def _route_metadata(self) -> dict[str, Any]:
         if self.kind is not ExperimentKind.ROUTE_PRESERVATION:
@@ -122,6 +127,7 @@ class ExperimentImportResult:
                 "source_path": self.source_path,
                 "schema": self.schema,
                 "experiment_kind": self.kind.value,
+                **({"blocks": self.blocks, "arms": list(self.arms)} if self.blocks is not None else {}),
             },
             **self._route_metadata(),
             "provenance": self.provenance,
@@ -130,8 +136,8 @@ class ExperimentImportResult:
                 "peira_run_id": rid,
                 "report_path": self.source_path,
                 "experiment_id": (
-                    (self.provenance or {}).get("issue")
-                    or (self.provenance or {}).get("experiment_id")
+                    (self.provenance or {}).get("experiment_id")
+                    or (self.provenance or {}).get("issue")
                 ),
             },
             "results": [row.to_report_row() for row in self.rows],
@@ -165,44 +171,7 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
-# Tuple (not a set): membership must not raise TypeError when a JSON
-# object or array is supplied under a version key.
-_SUPPORTED_SCHEMA_VERSIONS = (1, "1", "v1", "1.0")
 _SUPPORTED_REPORT_FORMATS = frozenset({"json", "csv"})
-
-#: Canonical keys that select the import schema version, in precedence order.
-#: The pre-rename spelling ``combine_import_schema`` is not a selector (it
-#: must not override ``schema_version``) and is probed only so a declared
-#: unsupported or null version is rejected instead of silently read as v1.
-SCHEMA_VERSION_KEYS = ("peira_import_schema", "schema_version")
-_PRERENAME_SCHEMA_VERSION_KEY = "combine_import_schema"
-
-
-def is_supported_schema_version(version: object) -> bool:
-    """JSON booleans are not version numbers, even though True equals 1."""
-    return not isinstance(version, bool) and version in _SUPPORTED_SCHEMA_VERSIONS
-
-
-def declared_schema_version(raw: dict[str, Any]) -> Any:
-    """Return the first non-null declared version under ``SCHEMA_VERSION_KEYS``.
-
-    Returns ``1`` only when no canonical version key is present at all
-    (unversioned legacy input). A canonical key that is present but ``None``
-    yields ``None`` so an explicit null is rejected instead of silently
-    treated as v1.
-
-    If the pre-rename key is present and is not a supported version (including
-    an explicit ``None``), that value is returned so callers reject it. A
-    supported value under the pre-rename key is ignored for selection.
-    """
-    if _PRERENAME_SCHEMA_VERSION_KEY in raw:
-        prerename = raw[_PRERENAME_SCHEMA_VERSION_KEY]
-        if not is_supported_schema_version(prerename):
-            return prerename
-    return next(
-        (raw[key] for key in SCHEMA_VERSION_KEYS if raw.get(key) is not None),
-        None if any(key in raw for key in SCHEMA_VERSION_KEYS) else 1,
-    )
 
 
 def _require_schema_version(raw: dict[str, Any]) -> None:
@@ -393,7 +362,8 @@ def _row_from_arm_metrics(
                 metrics.get("block_output_drift_relative_norm")
             ),
             "decision": (ctx.decision or {}).get("decision") if ctx.decision else None,
-            "experiment_id": ctx.provenance.get("issue") or ctx.provenance.get("experiment_id"),
+            "experiment_id": ctx.provenance.get("experiment_id") or ctx.provenance.get("issue"),
+            "issue": ctx.provenance.get("issue"),
         },
     )
 
@@ -445,9 +415,12 @@ def import_multiblock_metrics(
         top_k=_as_int(chain.get("top_k")),
     )
     rows: list[ImportedExperimentRow] = []
-    for entry in chain["per_block"]:
-        if isinstance(entry, dict):
-            rows.extend(_rows_for_block_entry(entry, chain=chain, ctx=ctx, arms=arms))
+    try:
+        blocks, entries = multiblock_layout(chain)
+    except ValueError as exc:
+        raise ExperimentImportError(str(exc)) from exc
+    for entry in entries.values():
+        rows.extend(_rows_for_block_entry(entry, chain=chain, ctx=ctx, arms=arms))
     if not rows:
         raise ExperimentImportError(
             f"no rows imported from multiblock metrics (arms={list(arms)})"
@@ -455,6 +428,8 @@ def import_multiblock_metrics(
     return ExperimentImportResult(
         kind=ExperimentKind.MULTIBLOCK,
         schema=SCHEMA_MULTIBLOCK_V1,
+        blocks=blocks,
+        arms=arms,
         source_path=source_path,
         rows=rows,
         provenance=dict(provenance),

@@ -5,8 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from magere_eval.experiment_import import declared_schema_version, is_supported_schema_version
-from magere_eval.legacy_schema import EXPERIMENT_METRICS, EXPERIMENT_SCHEMAS
+from magere_eval.legacy_schema import (
+    EXPERIMENT_METRICS, EXPERIMENT_SCHEMAS, SCHEMA_MULTIBLOCK_V1,
+    declared_schema_version, is_supported_schema_version,
+)
 from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric
 
 
@@ -17,7 +19,36 @@ def normalized_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
         raise ValueError(f"{path}: results must be an array of objects")
     for index, row in enumerate(rows):
         _require_result_row(row, path, index)
-    return rows
+        if row.get("schema", raw["run"]["schema"]) != raw["run"]["schema"]:
+            raise ValueError(f"{path}: results[{index}] schema differs from run schema")
+    return _with_declared_gaps(raw["run"], rows)
+
+
+def _with_declared_gaps(run: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if run["schema"] != SCHEMA_MULTIBLOCK_V1 or "blocks" not in run or not rows:
+        return rows
+    blocks, arms = run["blocks"], run.get("arms")
+    if not isinstance(blocks, list) or not all(is_nonnegative_int(b) for b in blocks):
+        raise ValueError("run.blocks must contain nonnegative integers")
+    _require_arms(arms)
+    return _pad_rows(rows, blocks, arms)
+
+
+def _require_arms(arms: Any) -> None:
+    if not isinstance(arms, list) or not all(isinstance(a, str) and a.strip() for a in arms):
+        raise ValueError("run.arms must contain nonempty names")
+
+
+def _pad_rows(rows: list[dict[str, Any]], blocks: list[int], arms: list[str]) -> list[dict[str, Any]]:
+    present = {(r.get("block_index"), r["arm"]) for r in rows}
+    context = {k: rows[0].get(k) for k in ("model_family", "tokens", "seed", "source_path")}
+    missing = [
+        {**context, "block_index": block, "arm": arm}
+        for block in dict.fromkeys(blocks)
+        for arm in dict.fromkeys(arms)
+        if (block, arm) not in present
+    ]
+    return rows + missing
 
 
 def require_legacy_metadata(raw: dict[str, Any]) -> None:
@@ -32,7 +63,8 @@ def _require_normalized_schema(raw: dict[str, Any], path: Path) -> None:
     if not is_supported_schema_version(version):
         raise ValueError(f"{path}: unsupported legacy schema_version {version!r}")
     run = raw.get("run") or {}
-    if not isinstance(run, dict) or run.get("schema") not in EXPERIMENT_SCHEMAS:
+    schema = run.get("schema") if isinstance(run, dict) else None
+    if not isinstance(schema, str) or schema not in EXPERIMENT_SCHEMAS:
         raise ValueError(
             f"{path}: legacy report lacks a supported quantization schema; "
             "prepare peira.plot-evidence.v1 summaries (do not promote mock presets)"

@@ -5,6 +5,7 @@ import math
 
 import pytest
 
+from magere_eval.experiment_import import import_experiment
 from tests.plot_fixtures import FIXTURES, report
 
 
@@ -114,13 +115,25 @@ def test_legacy_normalized_rows_from_different_origins_stay_separate(tmp_path):
     }
 
 
-def test_legacy_explicit_v1_and_missing_arms_are_not_dropped(tmp_path):
+def test_plot_rejects_conflicting_schema_before_assigning_units(tmp_path):
+    raw = _normalized_archive()
+    raw["results"][0]["schema"] = "magere_eval.route_preservation.v1"
+    path = tmp_path / "mismatch.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="schema"):
+        report(path, tmp_path)
+
+
+@pytest.mark.parametrize("normalized", [False, True])
+def test_legacy_explicit_v1_and_missing_arms_are_not_dropped(tmp_path, normalized):
     raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     raw["schema_version"] = 1
     del raw["chain"]["per_block"][1]["expert_only"]
     raw["chain"]["blocks"].append(2)  # declared block never produced results
     source = tmp_path / "partial.json"
     source.write_text(json.dumps(raw))
+    if normalized:
+        source.write_text(json.dumps(import_experiment(source).to_payload()))
     written, payload = report(source, tmp_path)
     route = next(
         m

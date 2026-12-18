@@ -1,8 +1,50 @@
-"""Shared names for unqualified quantization rendering inputs."""
+"""Schema versions and metric names shared by experiment import and plotting."""
 
 from __future__ import annotations
 
-from magere_eval.experiment_import import SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1
+from typing import Any
+
+
+SCHEMA_MULTIBLOCK_V1 = "magere_eval.multiblock_metrics.v1"
+SCHEMA_ROUTE_PRESERVATION_V1 = "magere_eval.route_preservation.v1"
+
+# Tuple (not a set): membership must not raise TypeError when a JSON
+# object or array is supplied under a version key.
+_SUPPORTED_SCHEMA_VERSIONS = (1, "1", "v1", "1.0")
+
+#: Canonical keys that select the import schema version, in precedence order.
+#: The pre-rename spelling ``combine_import_schema`` is not a selector (it
+#: must not override ``schema_version``) and is probed only so a declared
+#: unsupported or null version is rejected instead of silently read as v1.
+SCHEMA_VERSION_KEYS = ("peira_import_schema", "schema_version")
+_PRERENAME_SCHEMA_VERSION_KEY = "combine_import_schema"
+
+
+def is_supported_schema_version(version: object) -> bool:
+    """JSON booleans are not version numbers, even though True equals 1."""
+    return not isinstance(version, bool) and version in _SUPPORTED_SCHEMA_VERSIONS
+
+
+def declared_schema_version(raw: dict[str, Any]) -> Any:
+    """Return the first non-null declared version under ``SCHEMA_VERSION_KEYS``.
+
+    Returns ``1`` only when no canonical version key is present at all
+    (unversioned legacy input). A canonical key that is present but ``None``
+    yields ``None`` so an explicit null is rejected instead of silently
+    treated as v1.
+
+    If the pre-rename key is present and is not a supported version (including
+    an explicit ``None``), that value is returned so callers reject it. A
+    supported value under the pre-rename key is ignored for selection.
+    """
+    if _PRERENAME_SCHEMA_VERSION_KEY in raw:
+        prerename = raw[_PRERENAME_SCHEMA_VERSION_KEY]
+        if not is_supported_schema_version(prerename):
+            return prerename
+    return next(
+        (raw[key] for key in SCHEMA_VERSION_KEYS if raw.get(key) is not None),
+        None if any(key in raw for key in SCHEMA_VERSION_KEYS) else 1,
+    )
 
 
 EXPERIMENT_SCHEMAS = {SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1}

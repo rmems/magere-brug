@@ -56,7 +56,7 @@ def test_rejects_invalid_normalized_schemas(tmp_path: Path, scope: str) -> None:
         load_experiment_rows([path])
 
 
-@pytest.mark.parametrize("key", ["issue", "experiment_id"])
+@pytest.mark.parametrize("key", ["issue", "experiment_id", "both", "shared_trial"])
 @pytest.mark.parametrize("normalized", [False, True])
 def test_cross_file_pairs_respect_declared_experiment_ids(
     tmp_path: Path, normalized: bool, key: str
@@ -65,19 +65,27 @@ def test_cross_file_pairs_respect_declared_experiment_ids(
     for arm in ("expert_only", "fp16_control"):
         raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
         raw["model_family"] = "toy"
-        raw["provenance"] = {key: arm}
+        raw["provenance"] = {
+            "both": {"issue": "same", "experiment_id": arm},
+            "shared_trial": {"issue": arm, "experiment_id": "same"},
+        }.get(key, {key: arm})
         for entry in raw["chain"]["per_block"]:
             entry.pop("expert_only" if arm == "fp16_control" else "fp16_control")
         path = tmp_path / f"{arm}.json"
         path.write_text(json.dumps(raw))
         if normalized:
-            path.write_text(json.dumps(import_experiment(path).to_payload()))
+            report = import_experiment(path).to_payload()
+            if key == "both":
+                assert report["benchmark_linkage"]["experiment_id"] == arm
+                assert report["results"][0]["extra_experiment_id"] == arm
+            path.write_text(json.dumps(report))
         paths.append(path)
     rows = load_experiment_rows(paths)
-    with pytest.raises(CompareError, match="experiment_id"):
+    with pytest.raises(CompareError, match="experiment_id|issue"):
         build_comparison(rows)
     for row in rows:
         row["extra_experiment_id"] = "shared"
+        row["extra_issue"] = "shared"
     assert len(build_comparison(rows).by_block) == 2
 
 
@@ -203,6 +211,9 @@ def test_write_comparison_reports(tmp_path: Path) -> None:
     assert written["markdown"].is_file()
     payload = json.loads(written["json"].read_text(encoding="utf-8"))
     assert len(payload["by_block"]) == 2
+    assert payload["by_block"][0]["input_provenance"] == "fixture"
+    assert "fixture" in written["csv"].read_text()
+    assert "fixture" in written["markdown"].read_text()
     md = written["markdown"].read_text(encoding="utf-8")
     assert "Quantization comparison" in md
     assert "Baseline arm: fp16_control" in md

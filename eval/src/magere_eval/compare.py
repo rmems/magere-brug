@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS
+from magere_eval.legacy_metrics import input_provenance
+from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, SCHEMA_MULTIBLOCK_V1
+from magere_eval.legacy_values import is_nonnegative_int
 from magere_eval.markdown import markdown_text
 from magere_eval.report_id import validate_run_id
 from magere_eval.experiment_import import (
@@ -162,8 +164,16 @@ def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]
     else:
         rows = _rows_from_experiment(path, arms)
     identity = str(path.resolve())
+    provenance = raw.get("provenance")
     for row in rows:
         row["_input_report"] = identity
+        row["input_provenance"] = input_provenance(raw)
+        if isinstance(provenance, dict) and row.get("schema") == SCHEMA_MULTIBLOCK_V1:
+            # Older normalized imports copied the issue into the ID even for distinct trials.
+            if provenance.get("experiment_id") is not None:
+                row["extra_experiment_id"] = provenance["experiment_id"]
+            if provenance.get("issue") is not None:
+                row["extra_issue"] = provenance["issue"]
     return rows
 
 
@@ -228,9 +238,9 @@ def _index_rows_by_block_arm(
     by_key: dict[tuple[Any, str], dict[str, Any]] = {}
     for row in rows:
         arm = row.get("arm")
-        if arm is None:
+        if arm is None or not is_nonnegative_int(row.get("block_index")):
             continue
-        key = (row.get("block_index"), str(arm))
+        key = (row["block_index"], str(arm))
         if key in by_key:
             raise CompareError(
                 f"duplicate row for block={key[0]}, arm={key[1]}: "
@@ -282,6 +292,12 @@ def _fill_arm_meta(
         entry["treatment_pack_basename"] = treat.get("pack_basename")
 
 
+def _pair_provenance(base: dict[str, Any], treat: dict[str, Any]) -> str:
+    if "fixture" in (base.get("input_provenance"), treat.get("input_provenance")):
+        return "fixture"
+    return "unknown"
+
+
 def _pair_block_entry(
     block: Any,
     by_key: dict[tuple[Any, str], dict[str, Any]],
@@ -299,6 +315,7 @@ def _pair_block_entry(
         "block_index": block,
         "baseline_arm": baseline_arm,
         "treatment_arm": treatment_arm,
+        "input_provenance": _pair_provenance(base, treat),
     }
     _fill_metric_deltas(entry, base, treat)
     if not any(
@@ -334,10 +351,11 @@ def _require_matching_context(
 def _require_matching_experiment_id(
     block: Any, base: dict[str, Any], treat: dict[str, Any]
 ) -> None:
-    left = base.get("extra_experiment_id")
-    right = treat.get("extra_experiment_id")
-    if left is not None and right is not None and left != right:
-        raise CompareError(f"incompatible experiment_id for block={block}")
+    for field in ("experiment_id", "issue"):
+        left = base.get(f"extra_{field}")
+        right = treat.get(f"extra_{field}")
+        if left is not None and right is not None and left != right:
+            raise CompareError(f"incompatible {field} for block={block}")
 
 
 def _sort_key_block_arm(row: dict[str, Any]) -> tuple[Any, ...]:
@@ -470,6 +488,8 @@ def write_comparison_reports(
 
 def _markdown_table(result: CompareResult) -> str:
     lines = ["# Quantization comparison", "", f"Sources: {len(result.sources)}", ""]
+    if any(row.get("input_provenance") == "fixture" for row in result.rows):
+        lines.extend(["> Includes fixture data. These deltas do not establish model quality.", ""])
     if not result.by_block:
         lines.append("_No baseline/treatment block pairs found._")
         lines.append("")

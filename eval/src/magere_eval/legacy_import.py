@@ -12,7 +12,7 @@ from magere_eval.experiment_import import (
     import_route_preservation,
 )
 from magere_eval.legacy_schema import ARMS, RAW_METRIC_KEYS
-from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric
+from magere_eval.legacy_values import multiblock_layout, require_finite_metric
 
 
 def imported_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
@@ -43,9 +43,8 @@ def _validate_observed(item: Any) -> None:
 
 def _multiblock_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
     chain = raw["chain"]
-    entries = _block_entries(chain)
-    by_block = _entries_by_block(entries)
-    padded = _padded_blocks(_declared_blocks(chain, entries), by_block)
+    blocks, by_block = multiblock_layout(chain)
+    padded = _padded_blocks(blocks, by_block)
     if not padded:
         return []
     imported = import_multiblock_metrics(
@@ -55,32 +54,6 @@ def _multiblock_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
     rows = [row.to_report_row() for row in imported.rows]
     _apply_declared_statuses(rows, by_block)
     return rows
-
-
-def _block_entries(chain: dict[str, Any]) -> list[dict[str, Any]]:
-    entries = chain["per_block"]
-    if any(not isinstance(entry, dict) for entry in entries):
-        raise ValueError("chain.per_block must contain only objects")
-    return entries
-
-
-def _declared_blocks(chain: dict[str, Any], entries: list[dict[str, Any]]) -> list[Any]:
-    blocks = chain.get("blocks", [entry.get("block") for entry in entries])
-    if not isinstance(blocks, list) or any(not is_nonnegative_int(b) for b in blocks):
-        raise ValueError("chain.blocks must be nonnegative integers")
-    if len(blocks) != len(set(blocks)):
-        raise ValueError("duplicate chain.blocks")
-    return blocks
-
-
-def _entries_by_block(entries: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    by_block: dict[int, dict[str, Any]] = {}
-    for entry in entries:
-        block = entry.get("block")
-        if not is_nonnegative_int(block) or block in by_block:
-            raise ValueError("chain.per_block requires unique nonnegative block indices")
-        by_block[block] = entry
-    return by_block
 
 
 def _padded_blocks(

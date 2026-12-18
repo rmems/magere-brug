@@ -43,6 +43,16 @@ def test_import_preserves_only_reported_model_family(tmp_path: Path, fixture: st
     assert {row.model_family for row in import_experiment(path).rows} == {None}
 
 
+@pytest.mark.parametrize("block", [None, 1.5, True, -1, 1])
+def test_reject_unidentified_or_duplicate_blocks(tmp_path: Path, block) -> None:
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    raw["chain"]["per_block"][0]["block"] = block
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ExperimentImportError, match="block indices"):
+        import_experiment(path)
+
+
 def test_import_multiblock_rows() -> None:
     path = FIXTURES / "multiblock_metrics.sample.json"
     result = import_experiment(path)

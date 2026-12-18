@@ -15,7 +15,7 @@ def legacy_record(row: dict[str, Any], raw: dict[str, Any], path: Path) -> Evide
     return EvidenceRecord(
         workload_track="compression-analysis",
         execution_kind="import",
-        input_provenance=_input_provenance(raw),
+        input_provenance=input_provenance(raw),
         metric_provenance="unknown",
         series=_series(row),
         context=_legacy_context(row, raw, path),
@@ -25,7 +25,7 @@ def legacy_record(row: dict[str, Any], raw: dict[str, Any], path: Path) -> Evide
     )
 
 
-def _input_provenance(raw: dict[str, Any]) -> str:
+def input_provenance(raw: dict[str, Any]) -> str:
     if _marked_fixture(raw):
         return "fixture"
     return "unknown"

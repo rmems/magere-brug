@@ -123,8 +123,9 @@ def test_drift_emits_concise_compatibility_warning() -> None:
     assert "Runs will be pooled" not in markdown
 
 
-def test_untracked_files_prevent_claiming_identical_code() -> None:
-    dirty = _snapshot(git_dirty=True, git_porcelain=" M tracked.py\n?? loader.py", git_diff="diff")
+@pytest.mark.parametrize("status,diff", [(" M tracked.py\n?? loader.py", "diff"), (" M tracked.py", None)])
+def test_incomplete_worktree_data_prevents_claiming_identical_code(status, diff) -> None:
+    dirty = _snapshot(git_dirty=True, git_porcelain=status, git_diff=diff)
     cells = [_cell("one", dirty), _cell("two", dirty)]
     assert cells[0].fingerprint.repository.worktree_digest is None
     report = aggregate_matrix_report(cells)

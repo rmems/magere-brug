@@ -443,16 +443,12 @@ def _sanitize_commit(commit: str | None) -> str | None:
 
 
 def _worktree_digest(snapshot: EnvironmentSnapshot) -> str | None:
-    if not snapshot.git_dirty:
+    if not snapshot.git_dirty or not snapshot.git_diff:
         return None
     # Git diff omits untracked contents. Their filenames cannot establish identity.
     if any(line.startswith("?? ") for line in (snapshot.git_porcelain or "").splitlines()):
         return None
-    material = "\n".join(
-        part for part in (snapshot.git_porcelain, snapshot.git_diff) if part
-    )
-    if not material:
-        return None
+    material = "\n".join(filter(None, (snapshot.git_porcelain, snapshot.git_diff)))
     redacted = redact_text(material, home=snapshot.home, username=snapshot.username)
     return sha256_hex(redacted.encode("utf-8"))
 

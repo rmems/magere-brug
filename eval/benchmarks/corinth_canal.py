@@ -95,18 +95,14 @@ def load_corinth_canal(path: Path) -> CorinthCanalRun:
 
     if resolved.is_dir():
         return load_run_directory(resolved)
+    if _is_run_member(resolved):
+        return load_run_directory(resolved.parent)
     suffix = resolved.suffix.lower()
     if suffix == ".csv":
         return _run_from_series(
             parse_latent_telemetry_csv(resolved), resolved.stem, str(resolved)
         )
     if suffix == ".json":
-        parent = resolved.parent
-        if _dir_looks_like_run(parent) and resolved.name in {
-            CANONICAL_SUMMARY,
-            CANONICAL_MANIFEST,
-        }:
-            return load_run_directory(parent)
         return load_json_artifact(resolved)
     raise ValueError(f"unsupported corinth-canal artifact: {resolved}")
 
@@ -171,8 +167,14 @@ def parse_run_manifest(path: Path) -> dict[str, Any]:
 # Internal assembly
 # ---------------------------------------------------------------------------
 
-def _dir_looks_like_run(path: Path) -> bool:
-    return (path / CANONICAL_LATENT_CSV).exists() or (path / CANONICAL_SUMMARY).exists()
+def _is_run_member(path: Path) -> bool:
+    if path.name == CANONICAL_LATENT_CSV:
+        siblings = (CANONICAL_SUMMARY, CANONICAL_MANIFEST)
+    elif path.name in (CANONICAL_SUMMARY, CANONICAL_MANIFEST):
+        siblings = (CANONICAL_LATENT_CSV, CANONICAL_SUMMARY)
+    else:
+        return False
+    return any((path.parent / name).is_file() for name in siblings)
 
 
 @dataclass(frozen=True)

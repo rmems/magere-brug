@@ -117,8 +117,11 @@ def test_load_run_directory() -> None:
     assert run.event_rate is None
 
 
-def test_load_summary_in_run_dir_pulls_siblings() -> None:
-    run = load_corinth_canal(RUN_DIR / "summary.json")
+@pytest.mark.parametrize("name", ["summary.json", "run_manifest.json", "latent_telemetry.csv"])
+def test_canonical_input_in_run_dir_pulls_siblings(name: str) -> None:
+    run = load_corinth_canal(RUN_DIR / name)
+    assert run.experiment_id == "snn-telemetry-001"
+    assert run.telemetry_source == "synthetic"
     assert run.firing_rate == pytest.approx(7.3875)
     assert run.run_manifest is not None
 

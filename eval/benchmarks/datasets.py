@@ -14,7 +14,7 @@ from benchmarks.dataset_cache import (
     jsonl_provenance_metadata,
     normalize_license,
 )
-from benchmarks.dataset_support import catalog_entry
+from benchmarks.dataset_support import catalog_entry, validate_local_split
 from benchmarks.dataset_validation import validate_loaded
 from benchmarks.dataset_types import (
     DatasetRecord,
@@ -46,6 +46,7 @@ class JsonlDatasetLoader:
 
     def load(self, spec: DatasetSpec) -> LoadedDataset:
         spec = _with_generic_split(spec)
+        validate_local_split(spec)
         path = _jsonl_path(spec)
         records = _read_jsonl_records(path, spec.max_samples)
         loaded = LoadedDataset(

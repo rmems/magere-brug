@@ -177,6 +177,43 @@ def test_hub_transport_failure_keeps_cache(tmp_path, monkeypatch) -> None:
     assert metadata["stale"] and rows[0].prompt == "cached"
 
 
+def test_invalid_cache_name_never_falls_back_to_sample(tmp_path, monkeypatch) -> None:
+    from benchmarks.piqa.loader import PIQALoader
+
+    monkeypatch.setattr(dataset_mapped_cache, "hf_load_dataset", _offline)
+    spec = DatasetSpec("PIQA validation", source="piqa", cache_dir=str(tmp_path))
+    with pytest.raises(ValueError, match="cache name"):
+        PIQALoader().load(spec)
+
+
+def test_mapping_error_never_falls_back_to_sample(tmp_path, monkeypatch) -> None:
+    from benchmarks.piqa.loader import PIQALoader
+
+    monkeypatch.setattr(dataset_mapped_cache, "hf_load_dataset", lambda *a, **kw: [{}])
+
+    def mapper(self, row):
+        if not row:
+            raise ValueError("invalid upstream row")
+        return DatasetRecord("p", choices=["a", "b"], answer_index=0)
+
+    monkeypatch.setattr(PIQALoader, "map_row", mapper)
+    spec = DatasetSpec("piqa", source="piqa", cache_dir=str(tmp_path))
+    with pytest.raises(ValueError, match="invalid upstream row"):
+        PIQALoader().load(spec)
+
+
+@pytest.mark.parametrize("split", ["validation[:1]", "train+test"])
+@pytest.mark.parametrize("source", ["piqa", "jsonl"])
+def test_local_file_rejects_hub_split_expression(tmp_path, split, source) -> None:
+    from benchmarks.datasets import default_dataset_registry
+
+    sample = tmp_path / "sample.jsonl"
+    sample.write_text('{"prompt":"p","choices":["a","b"],"answer_index":0}\n')
+    spec = DatasetSpec("piqa", source=source, split=split, path=str(sample))
+    with pytest.raises(ValueError, match="split expression"):
+        default_dataset_registry().loader_for(source).load(spec)
+
+
 def test_piqa_default_pin_and_split_expression(tmp_path, monkeypatch) -> None:
     captured = []
 

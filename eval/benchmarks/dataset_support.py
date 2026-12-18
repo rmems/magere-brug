@@ -14,7 +14,7 @@ from benchmarks.dataset_cache_models import (
     parse_cache_mode,
 )
 from benchmarks.dataset_jsonl import records_from_jsonl, require_canonical_record
-from benchmarks.dataset_mapped_cache import MappedHfSpec, records_from_hf
+from benchmarks.dataset_mapped_cache import HubUnavailableError, MappedHfSpec, records_from_hf
 from benchmarks.dataset_types import (
     CatalogEntry,
     DatasetRecord,
@@ -245,6 +245,11 @@ def _jsonl_metadata(
     return metadata
 
 
+def validate_local_split(spec: DatasetSpec) -> None:
+    if spec.split and ("[" in spec.split or "+" in spec.split):
+        raise ValueError(f"split expression {spec.split!r} requires matching Hub or cached rows")
+
+
 def _load_jsonl_or_raise(
     path: Path | None,
     spec: DatasetSpec,
@@ -252,22 +257,18 @@ def _load_jsonl_or_raise(
     *,
     missing_message: str,
 ) -> tuple[list[DatasetRecord], dict]:
+    validate_local_split(spec)
     if path is None:
         raise ValueError(missing_message)
     records = records_from_jsonl(path, map_row, spec.max_samples)
     return records, _jsonl_metadata(spec, path, len(records))
 
 
-HfLoadError = (
-    ImportError | OSError | RuntimeError | ValueError | TypeError
-)
-
-
 def _fallback_jsonl(
     spec: DatasetSpec,
     jsonl_path: Path | None,
     map_row: Callable[[dict[str, Any]], DatasetRecord | None],
-    exc: HfLoadError,
+    exc: ImportError | HubUnavailableError,
 ) -> tuple[list[DatasetRecord], dict]:
     fallback_path = jsonl_path if jsonl_path is not None and jsonl_path.exists() else None
     if fallback_path is None:
@@ -339,12 +340,7 @@ def _load_hf_or_fallback(
     cache_mode = _cache_mode(spec)
     hf_id, hf_subset, split, cache_dir = _hf_request(spec, entry)
     if not hf_id:
-        return _fallback_jsonl(
-            spec,
-            jsonl_path,
-            map_row,
-            ValueError(f"hf dataset '{spec.name}' is missing hf_id"),
-        )
+        raise ValueError(f"hf dataset '{spec.name}' is missing hf_id")
     try:
         records, metadata = records_from_hf(
             MappedHfSpec(
@@ -365,7 +361,7 @@ def _load_hf_or_fallback(
         if spec.upstream_license:
             metadata["dataset_upstream_license"] = normalize_license(spec.upstream_license)
         return records, metadata
-    except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
+    except (ImportError, HubUnavailableError) as exc:
         if "[" in split or "+" in split:
             raise
         return _fallback_jsonl(spec, jsonl_path, map_row, exc)

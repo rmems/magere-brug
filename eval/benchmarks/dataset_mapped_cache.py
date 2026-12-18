@@ -42,6 +42,10 @@ CacheHit = tuple[list[DatasetRecord], dict[str, Any]]
 CachedRows = tuple[list[DatasetRecord], dict[str, Any]]
 
 
+class HubUnavailableError(RuntimeError):
+    """The requested Hub snapshot could not be reached or loaded."""
+
+
 @dataclass(frozen=True)
 class MappedHfSpec:
     name: str
@@ -143,7 +147,7 @@ def records_from_hf(
     remote = _online_commit(spec, allow_fetch)
     try:
         return _fetch_mapped_from_hf(path, spec, map_row, remote, refresh=refresh)
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+    except (ImportError, HubUnavailableError) as exc:
         if cached is not None:
             cached[1]["stale"] = True
             return cached
@@ -157,7 +161,7 @@ def _cache_miss_error(spec: MappedHfSpec) -> Exception:
     legacy = _pre_rename_cache_pair(spec)
     if legacy is not None:
         return _incompatible_cache_error(spec, legacy)
-    return RuntimeError(f"offline cache miss for Hugging Face dataset {spec.hf_id}")
+    return HubUnavailableError(f"offline cache miss for Hugging Face dataset {spec.hf_id}")
 
 
 def _pre_rename_cache_pair(spec: MappedHfSpec) -> Path | None:
@@ -401,10 +405,10 @@ def _load_hf_rows(spec: MappedHfSpec, revision: str | None) -> Iterable[Any]:
         kwargs["revision"] = revision
     try:
         return _call_hf_loader(loader, spec, kwargs)
-    except ImportError:
+    except (ImportError, TypeError, ValueError):
         raise
     except Exception as exc:
-        raise RuntimeError(
+        raise HubUnavailableError(
             f"failed to load Hugging Face dataset {spec.hf_id}: {exc}"
         ) from exc
 
@@ -515,7 +519,7 @@ def _fetch_mapped_from_hf(
             return hit
     revision = remote if remote is not None else spec.revision
     if not is_commit_sha(revision):
-        raise RuntimeError(f"cannot resolve dataset commit for {spec.hf_id}")
+        raise HubUnavailableError(f"cannot resolve dataset commit for {spec.hf_id}")
     mapped, skipped = _map_hf_split(spec, map_row, revision)
     winner = None if refresh else _same_commit_winner(path, spec, revision)
     if winner is not None:

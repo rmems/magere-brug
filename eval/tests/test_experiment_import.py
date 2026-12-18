@@ -288,6 +288,19 @@ def test_rejects_invalid_normalized_context(tmp_path: Path, field, value) -> Non
         build_comparison(load_experiment_rows([path]))
 
 
+@pytest.mark.parametrize("field", ["issue", "experiment_id"])
+@pytest.mark.parametrize("declared", [True, False])
+def test_single_report_rejects_conflicting_row_identity(tmp_path: Path, field, declared) -> None:
+    payload = import_experiment(FIXTURES / "multiblock_metrics.sample.json").to_payload()
+    payload["provenance"] = {field: "trial-A"} if declared else {}
+    for row in payload["results"]:
+        row[f"extra_{field}"] = "trial-A" if row["arm"] == "fp16_control" else "trial-B"
+    path = tmp_path / "import.json"
+    path.write_text(json.dumps(payload))
+    with pytest.raises(CompareError, match=field):
+        build_comparison(load_experiment_rows([path]))
+
+
 @pytest.mark.parametrize("source", ["raw", "normalized", "legacy"])
 def test_issue_label_does_not_conflict_with_declared_trial(tmp_path: Path, source: str) -> None:
     paths = []
@@ -412,9 +425,49 @@ def test_cli_main(tmp_path: Path) -> None:
     assert (out / "csv" / "cli-test.experiment-import.csv").is_file()
 
 
-def test_topk_requires_k_two_and_booleans_are_not_metrics(tmp_path: Path) -> None:
+def test_legacy_issue_placeholder_restores_declared_trial(tmp_path: Path) -> None:
+    payload = import_experiment(FIXTURES / "multiblock_metrics.sample.json").to_payload()
+    payload["provenance"] = {"issue": "#72", "experiment_id": "trial-A"}
+    for row in payload["results"]:
+        del row["extra_issue"]
+        row["extra_experiment_id"] = "#72"
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(payload))
+    assert {row["extra_experiment_id"] for row in load_experiment_rows([path])} == {"trial-A"}
+
+
+def test_multiblock_certification_survives_import(tmp_path: Path) -> None:
     raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
-    raw["chain"]["top_k"] = 4
+    raw["provenance"] = {}
+    raw["certification"] = {"basis": "fixture"}
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(raw))
+    payload = import_experiment(path).to_payload()
+    assert payload["certification"] == raw["certification"]
+    path.write_text(json.dumps(payload))
+    result = build_comparison(load_experiment_rows([path]))
+    assert {row["input_provenance"] for row in result.by_block} == {"fixture"}
+
+
+def test_comparison_reads_each_raw_input_once(monkeypatch) -> None:
+    path = FIXTURES / "multiblock_metrics.sample.json"
+    original = Path.read_text
+    reads = []
+
+    def read_once(self, *args, **kwargs):
+        if self == path:
+            reads.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_once)
+    assert len(load_experiment_rows([path])) == 4
+    assert reads == [path]
+
+
+@pytest.mark.parametrize("top_k", [4, 2.5, 2.0, "2", True])
+def test_topk_requires_k_two_and_booleans_are_not_metrics(tmp_path: Path, top_k) -> None:
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    raw["chain"]["top_k"] = top_k
     metrics = raw["chain"]["per_block"][0]["expert_only"]
     metrics.pop("router_top2_set_agreement", None)
     metrics.update(

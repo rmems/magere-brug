@@ -177,7 +177,7 @@ class MatrixRunner:
                 break
 
         if self.fail_fast and len(outcomes) < len(self.matrix.cells):
-            self._append_fail_fast_skipped(outcomes, stored_cells)
+            self._append_fail_fast_skipped(outcomes, stored_cells, checksums)
             self._write_progress(stored_cells, fingerprint)
 
         report = build_matrix_report(
@@ -284,6 +284,7 @@ class MatrixRunner:
         self,
         outcomes: list[CellOutcome],
         stored_cells: dict[str, Any],
+        checksums: dict[str, str],
     ) -> None:
         for cell in self.matrix.cells[len(outcomes) :]:
             stored = stored_cells.get(cell.cell_id)
@@ -295,6 +296,7 @@ class MatrixRunner:
                 validate_cell_progress(cell, stored)
                 outcome = outcome_from_progress(cell, stored)
                 if self._can_reuse(outcome):
+                    verify_cell_input(self.matrix, cell, checksums)
                     outcomes.append(outcome)
                     continue
             skipped = CellOutcome.skipped(cell)

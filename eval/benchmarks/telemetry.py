@@ -73,6 +73,7 @@ class TelemetrySnapshot:
     model_family: str | None = None
     telemetry_run_id: str | None = None
     telemetry_source: str | None = None
+    myelin_benchmark_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -404,6 +405,7 @@ def _merge_myelin(
 ) -> TelemetrySnapshot:
     return replace(
         telemetry,
+        myelin_benchmark_id=myelin.benchmark_id or None,
         kernel_occupancy=_coalesce(myelin.kernel_occupancy, telemetry.kernel_occupancy),
         vram_bandwidth_gbps=_coalesce(myelin.vram_bandwidth_gbps, telemetry.vram_bandwidth_gbps),
     )
@@ -427,6 +429,7 @@ def telemetry_to_dict(telemetry: TelemetrySnapshot) -> dict[str, Any]:
     d["vram_bandwidth_gbps"] = telemetry.vram_bandwidth_gbps
     d["telemetry_notes"] = telemetry.notes
     d["telemetry_run_id"] = telemetry.telemetry_run_id
+    d["myelin_benchmark_id"] = telemetry.myelin_benchmark_id
     d["telemetry_source"] = telemetry.telemetry_source
     return d
 

@@ -21,6 +21,7 @@ _TELEMETRY_SCALAR_KEYS = (
     "vram_bandwidth_gbps",
     "notes",
     "run_id",
+    "myelin_benchmark_id",
     "source",
     "model_family",
 )

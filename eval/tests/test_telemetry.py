@@ -253,6 +253,8 @@ def test_merge_upstream_myelin_only() -> None:
     telemetry = TelemetrySnapshot(system=system)
     myelin = MyelinAcceleratorArtifact.from_dict(SAMPLE_MYELIN)
     merged = merge_upstream_artifacts(telemetry, myelin=myelin)
+    assert telemetry_to_dict(merged)["myelin_benchmark_id"] == "myelin-conv2d-001"
+    assert telemetry_to_row(merged)["telemetry_run_id"] is None
     assert merged.kernel_occupancy == 0.78
     assert merged.vram_bandwidth_gbps == 900.0
     assert merged.routing is None
@@ -275,6 +277,9 @@ def test_merge_upstream_both() -> None:
     corinth = CorinthCanalArtifact.from_dict(SAMPLE_CORINTH)
     myelin = MyelinAcceleratorArtifact.from_dict(SAMPLE_MYELIN)
     merged = merge_upstream_artifacts(telemetry, corinth=corinth, myelin=myelin)
+    row = telemetry_to_row(merged)
+    assert row["telemetry_run_id"] == "snn-telemetry-001"
+    assert row["telemetry_myelin_benchmark_id"] == "myelin-conv2d-001"
     assert merged.routing is not None
     assert merged.routing.routing_entropy == 0.8175
     assert merged.kernel_occupancy == 0.78

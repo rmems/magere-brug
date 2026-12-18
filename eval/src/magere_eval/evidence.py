@@ -30,6 +30,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictFloat,
     StringConstraints,
     ValidationError,
     field_validator,
@@ -134,7 +135,7 @@ class MetricValue(BaseModel):
     native_name: NonEmpty | None = None
     unit: NonEmpty | None = None
     definition: NonEmpty | None = None
-    value: float | None = None
+    value: StrictFloat | None = None
     status: MetricStatus
     provenance: MetricProvenance
     source_artifact_sha256: str | None = None
@@ -380,13 +381,15 @@ def _legacy_metric(name: str, value: Any, *, trusted: bool = True) -> MetricValu
     )
 
 
-def _legacy_envelope(record_id: str, metrics: list[MetricValue], seed: Any, notes: str) -> dict[str, Any]:
+def _legacy_envelope(
+    record_id: str, metrics: list[MetricValue], seed: Any, notes: str, data: DataProvenance,
+) -> dict[str, Any]:
     return {
         "schema": EVIDENCE_SCHEMA,
         "schema_version": EVIDENCE_SCHEMA_VERSION,
         "record_id": record_id,
         "execution_kind": ExecutionKind.MOCK.value,
-        "data_provenance": DataProvenance.FIXTURE.value,
+        "data_provenance": data.value,
         "capabilities": [Capability.GENERATION.value, Capability.LIKELIHOOD.value],
         "seed": seed if isinstance(seed, int) and not isinstance(seed, bool) else None,
         "metrics": [m.model_dump(mode="json") for m in metrics],
@@ -421,7 +424,15 @@ def _migrate_matrix_cell(payload: Mapping[str, Any]) -> dict[str, Any]:
         for name in _LEGACY_METRICS
     ]
     record_id = str(payload.get("cell_id") or payload.get("fingerprint") or "legacy-cell")
-    return _legacy_envelope(record_id, metrics, payload.get("seed"), "migrated from legacy matrix cell (v0)")
+    fixture = (
+        payload.get("dataset_fallback") is True
+        or payload.get("dataset_load_source") == "fixture"
+        or payload.get("data_provenance") == "fixture"
+    )
+    return _legacy_envelope(
+        record_id, metrics, payload.get("seed"), "migrated from legacy matrix cell (v0)",
+        DataProvenance.FIXTURE if fixture else DataProvenance.UNKNOWN,
+    )
 
 
 def _migrate_smoke_row(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -430,7 +441,10 @@ def _migrate_smoke_row(payload: Mapping[str, Any]) -> dict[str, Any]:
         _legacy_metric(canonical, payload.get(key), trusted=not failed)
         for key, canonical in _SMOKE_TO_CANONICAL.items()
     ]
-    return _legacy_envelope(str(payload["run_id"]), metrics, None, "migrated from legacy artifact-smoke row (v0)")
+    return _legacy_envelope(
+        str(payload["run_id"]), metrics, None, "migrated from legacy artifact-smoke row (v0)",
+        DataProvenance.FIXTURE,
+    )
 
 
 def _migrate_v0(payload: Mapping[str, Any]) -> dict[str, Any]:

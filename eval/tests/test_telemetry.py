@@ -185,6 +185,16 @@ def test_corinth_canal_from_file() -> None:
         tmp_path.unlink()
 
 
+def test_myelin_keeps_only_finite_numeric_readings() -> None:
+    artifact = MyelinAcceleratorArtifact.from_dict({
+        "kernel_occupancy": True, "vram_bandwidth_gbps": "unavailable",
+        "gpu_utilization_percent": float("inf"), "latency_ms": 10**400, "throughput_tops": 0,
+    })
+    assert artifact.kernel_occupancy is None and artifact.vram_bandwidth_gbps is None
+    assert artifact.gpu_utilization_percent is None and artifact.latency_ms is None
+    assert artifact.throughput_tops == 0
+
+
 def test_myelin_accelerator_from_dict() -> None:
     artifact = MyelinAcceleratorArtifact.from_dict(SAMPLE_MYELIN)
     assert artifact.artifact_version == "0.2.0"

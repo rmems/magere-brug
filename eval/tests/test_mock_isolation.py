@@ -14,7 +14,38 @@ from benchmarks.models import (
     build_model_adapter,
     default_quantization_registry,
 )
-from magere_eval.evidence import Capability, ExecutionKind, MetricStatus, load_evidence
+from magere_eval.evidence import Capability, EvidenceError, ExecutionKind, MetricStatus, load_evidence
+from magere_eval.evidence_io import record_to_rows, records_from_rows
+
+
+@pytest.mark.parametrize("source,fallback,origin", [
+    ("hf", False, "unknown"), ("hf_cache", False, "unknown"), ("jsonl", True, "fixture"),
+    ("jsonl", False, "unknown"), ("fixture", False, "fixture"),
+])
+def test_matrix_data_origin_is_independent_of_mock_execution(source, fallback, origin) -> None:
+    record = load_evidence({"metrics": {"accuracy": 0.5}, "dataset_load_source": source,
+                            "dataset_fallback": fallback})
+    assert record.execution_kind is ExecutionKind.MOCK
+    assert record.data_provenance.value == origin
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_versioned_metric_rejects_boolean_value(value) -> None:
+    payload = load_evidence({"metrics": {"accuracy": 0.5}}).to_payload()
+    payload["metrics"][0]["value"] = value
+    with pytest.raises(EvidenceError, match="value"):
+        load_evidence(payload)
+
+
+def test_empty_metric_sentinel_cannot_hide_errors() -> None:
+    payload = load_evidence({"metrics": {}}).to_payload()
+    payload["metrics"] = []
+    record = load_evidence(payload)
+    rows = record_to_rows(record, record_ordinal=0)
+    assert records_from_rows(rows) == [record]
+    rows[0].update(status="error", reason="missing measurements")
+    with pytest.raises(EvidenceError, match="metric_name"):
+        records_from_rows(rows)
 
 
 def test_default_profiles_carry_no_performance_numbers() -> None:

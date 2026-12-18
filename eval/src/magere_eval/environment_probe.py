@@ -60,7 +60,8 @@ def probe_accelerator() -> tuple[str, tuple[str, ...], str | None, str | None]:
         driver = driver or smi_driver
     devices = _apply_cuda_visibility(devices)
     if devices:
-        return "cuda", devices, driver, cuda_runtime_version()
+        # Device discovery knows the driver, not which runtime the workload loaded.
+        return "cuda", devices, driver, None
     rocm_devices, rocm_driver = rocm_devices_and_driver()
     if rocm_devices:
         return "rocm", rocm_devices, rocm_driver, None
@@ -81,22 +82,6 @@ def git_status_porcelain(cwd: Path | None) -> str | None:
 
 def git_diff_head(cwd: Path | None) -> str | None:
     return _run_git_diff_head(cwd, _GIT_TIMEOUT_S)
-
-
-def cuda_runtime_version() -> str | None:
-    nvcc = _run_nvcc_version(_ACCEL_TIMEOUT_S)
-    release = _text_after("release ", nvcc)
-    if release:
-        token = release.split(",", maxsplit=1)
-        if token:
-            return token[0].strip()
-    smi = _run_nvidia_smi(_ACCEL_TIMEOUT_S)
-    tail = _text_after("CUDA Version:", smi)
-    if tail:
-        token = tail.split()
-        if token:
-            return token[0]
-    return None
 
 
 def nvidia_smi_devices_and_driver() -> tuple[tuple[str, ...], str | None]:
@@ -332,21 +317,6 @@ def _run_git_diff_head(cwd: Path | None, timeout: float) -> str | None:
         completed = subprocess.run(  # nosec B607
             ["git", "diff", "HEAD"],
             cwd=cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            shell=False,  # nosec B603
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return _ok_stdout(completed)
-
-
-def _run_nvcc_version(timeout: float) -> str | None:
-    try:
-        completed = subprocess.run(  # nosec B607
-            ["nvcc", "--version"],
             check=False,
             capture_output=True,
             text=True,

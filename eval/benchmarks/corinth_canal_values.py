@@ -49,7 +49,7 @@ def _as_float(value: Any) -> float | None:
         return None
     try:
         return _finite_or_none(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

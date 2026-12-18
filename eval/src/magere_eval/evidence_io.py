@@ -178,11 +178,19 @@ def _record_payload(first: Mapping[str, str], metrics: list[dict[str, Any]]) -> 
     return payload
 
 
+def _has_metric(row: Mapping[str, str]) -> bool:
+    if row["metric_name"]:
+        return True
+    if any(row[column] for column in _METRIC_COLUMNS):
+        raise EvidenceError("populated metric row is missing metric_name")
+    return False
+
+
 def records_from_rows(rows: Iterable[Mapping[str, str]]) -> list[EvidenceRecord]:
     records: list[EvidenceRecord] = []
     for group in _group_rows(rows):
         _check_consistent(group)
-        metrics = [_metric_from_row(row) for row in group if row["metric_name"] != ""]
+        metrics = [_metric_from_row(row) for row in group if _has_metric(row)]
         records.append(parse_evidence(_record_payload(group[0], metrics)))
     return records
 

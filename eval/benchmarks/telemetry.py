@@ -340,11 +340,11 @@ class MyelinAcceleratorArtifact:
         return MyelinAcceleratorArtifact(
             artifact_version=raw.get("artifact_version", "unknown"),
             benchmark_id=raw.get("benchmark_id", ""),
-            kernel_occupancy=raw.get("kernel_occupancy"),
-            vram_bandwidth_gbps=raw.get("vram_bandwidth_gbps"),
-            gpu_utilization_percent=raw.get("gpu_utilization_percent"),
-            latency_ms=raw.get("latency_ms"),
-            throughput_tops=raw.get("throughput_tops"),
+            kernel_occupancy=_as_float(raw.get("kernel_occupancy")),
+            vram_bandwidth_gbps=_as_float(raw.get("vram_bandwidth_gbps")),
+            gpu_utilization_percent=_as_float(raw.get("gpu_utilization_percent")),
+            latency_ms=_as_float(raw.get("latency_ms")),
+            throughput_tops=_as_float(raw.get("throughput_tops")),
             raw_path=raw.get("raw_path"),
         )
 

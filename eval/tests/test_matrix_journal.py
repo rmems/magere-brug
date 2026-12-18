@@ -10,6 +10,7 @@ import pytest
 from benchmarks.journal import (
     CellState,
     JournalError,
+    ResumeJournal,
     encode_record,
     recover_journal_file,
     replay_journal,
@@ -60,6 +61,69 @@ def test_cli_fresh_discards_prerename_journal(tmp_path: Path) -> None:
         ["--config", str(config_path), "--output-dir", str(output), "--fresh"]
     )
     assert rc == 0
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "unrelated"])
+def test_recovery_preserves_unrelated_file(tmp_path: Path, kind: str) -> None:
+    target = tmp_path / "other"
+    journal = tmp_path / "journal.jsonl"
+    data = b"unrelated data\n"
+    target.write_bytes(data)
+    if kind == "symlink":
+        journal.symlink_to(target)
+    elif kind == "hardlink":
+        journal.hardlink_to(target)
+    else:
+        journal.write_bytes(data)
+    with pytest.raises(JournalError):
+        recover_journal_file(journal)
+    with pytest.raises(JournalError), ResumeJournal(journal):
+        pytest.fail("unexpectedly opened journal")
+    assert journal.read_bytes() == target.read_bytes() == data
+
+
+@pytest.mark.parametrize("level", ["campaign", "cells", "cell"])
+def test_restored_directories_cannot_redirect_writes(tmp_path: Path, level: str) -> None:
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    definition = load_matrix_config(config)
+    output = tmp_path / "out"
+    campaign = output / definition.name
+    cells = campaign / "cells"
+    redirect = {"campaign": campaign, "cells": cells, "cell": cells / definition.cells[0].cell_id()}[level]
+    redirect.parent.mkdir(parents=True)
+    other = tmp_path / "other"
+    other.mkdir()
+    redirect.symlink_to(other, target_is_directory=True)
+    with pytest.raises(MatrixError, match="symlink"):
+        run_matrix(config, output, fresh=True)
+    assert not list(other.iterdir())
+
+
+def test_append_uses_recovered_descriptor(tmp_path: Path) -> None:
+    path = tmp_path / "journal.jsonl"
+    original = tmp_path / "original"
+    first = {"kind": "header"}
+    path.write_bytes(encode_record(first) + b"torn")
+    with ResumeJournal(path) as journal:
+        path.rename(original)
+        path.write_bytes(b"unrelated")
+        journal.append({"kind": "transition"})
+    assert path.read_bytes() == b"unrelated"
+    assert replay_journal(original).records == (first, {"kind": "transition"})
+
+
+@pytest.mark.parametrize("name", ["aggregate.json", "result.json"])
+def test_atomic_json_does_not_follow_old_temp_name(tmp_path: Path, name: str) -> None:
+    from benchmarks.matrix_session import _atomic_write_json
+
+    target = tmp_path / "other"
+    target.write_bytes(b"preserve")
+    (tmp_path / f"{name}.tmp").symlink_to(target)
+    path = tmp_path / name
+    _atomic_write_json(path, {"value": float("nan")})
+    assert target.read_bytes() == b"preserve"
+    assert not path.is_symlink()
+    assert json.loads(path.read_bytes()) == {"value": None}
 
 
 def test_corrupt_tail_keeps_earlier_records(tmp_path: Path) -> None:
@@ -196,8 +260,6 @@ def test_malformed_transition_is_journal_error(tmp_path: Path) -> None:
 
 
 def test_journal_lock_rejects_a_second_writer(tmp_path: Path) -> None:
-    from benchmarks.journal import ResumeJournal
-
     path = tmp_path / "journal.jsonl"
     held = ResumeJournal(path)
     held.open()
@@ -212,8 +274,6 @@ def test_journal_lock_rejects_a_second_writer(tmp_path: Path) -> None:
 
 
 def test_fresh_open_leaves_journal_intact_when_locked(tmp_path: Path) -> None:
-    from benchmarks.journal import ResumeJournal, encode_record
-
     path = tmp_path / "journal.jsonl"
     path.write_bytes(encode_record({"kind": "header", "schema": "peira.matrix.journal.v1"}))
     original = path.read_bytes()
@@ -228,8 +288,6 @@ def test_fresh_open_leaves_journal_intact_when_locked(tmp_path: Path) -> None:
 
 
 def test_open_reset_clears_journal_after_lock(tmp_path: Path) -> None:
-    from benchmarks.journal import ResumeJournal, encode_record
-
     path = tmp_path / "journal.jsonl"
     path.write_bytes(encode_record({"kind": "header", "schema": "peira.matrix.journal.v1"}))
     journal = ResumeJournal(path)

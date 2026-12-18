@@ -181,13 +181,20 @@ class _NativeSource(_NativeArtifact):
             path = Path(fields["path"])
             if path.exists() and not path.is_file():
                 raise ValueError("native safetensors source must be a regular file")
-        if self.format == "gguf" and self.dtype_summary:
+        return fields
+
+    def precision(self, quantization: _NativeQuantization | None) -> dict[str, Any]:
+        quantization = quantization or _NativeQuantization()
+        method, bits = quantization.method, quantization.bits
+        if self.format in ("gguf", "safetensors") and self.dtype_summary:
             widths = {"fp32": 32, "fp16": 16, "f16": 16, "bf16": 16,
                       "int8": 8, "int4": 4, "q6_k": 6, "q5_k": 5}
-            fields["bits"] = widths.get(self.dtype_summary)
-            if fields["bits"] is None:
-                fields["quantization_method"] = "unknown"
-        return fields
+            bits = widths.get(self.dtype_summary, bits)
+            if bits is None:
+                method = "unknown"
+            elif self.format == "safetensors" and bits != 16 and not method:
+                method = self.dtype_summary
+        return {"quantization_method": method, "bits": bits}
 
 
 class _NativeGenerated(_NativeArtifact):
@@ -240,9 +247,7 @@ class _NativeManifest(BaseModel):
             )
             generated.append(GeneratedArtifact.model_validate(fields))
         source = self.source_artifact.eval_fields(base)
-        if not generated and self.quantization:
-            source.setdefault("quantization_method", self.quantization.method)
-            source.setdefault("bits", self.quantization.bits)
+        source.update(self.source_artifact.precision(None if generated else self.quantization))
         return ModelManifest(
             model_name=self.model.name,
             model_family=self.model.family,

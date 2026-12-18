@@ -264,6 +264,23 @@ def test_six_bit_gguf_never_uses_four_bit_preset(tmp_path: Path, planned: bool) 
     assert result["perplexity"] is None
 
 
+@pytest.mark.parametrize("fmt,dtype,bits,scored", [
+    ("gguf", "mixed", 4, True), ("safetensors", "int8", 8, False),
+])
+def test_native_source_precision_without_a_generated_artifact(tmp_path, fmt, dtype, bits, scored):
+    native = _native_manifest("weights")
+    del native["generated_artifact"], native["quantization"]
+    native["source_artifact"].update(format=fmt, dtype_summary=dtype)
+    if fmt == "gguf":
+        native["quantization"] = {"method": "gguf", "bits": bits}
+    (tmp_path / "weights").write_bytes(b"fixture")
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    result = run_artifact_smoke(path, tmp_path / "out", ["json"])["result"]
+    assert result["bits"] == bits
+    assert (result["perplexity"] is not None) == scored
+
+
 def test_recipe_pins_source_directory_alias(tmp_path: Path) -> None:
     for version in ("v1", "v2"):
         root = tmp_path / version

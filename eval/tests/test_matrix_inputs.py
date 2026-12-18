@@ -103,6 +103,27 @@ def test_classic_resume_after_moving_config_and_dataset(tmp_path: Path) -> None:
         assert bool(executor.calls) == (name == "a")
 
 
+def test_fail_fast_verifies_completed_inputs_before_reuse(tmp_path: Path) -> None:
+    later = tmp_path / "later.jsonl"
+    later.write_text('{"prompt":"later","reference":"x"}')
+    config = mini_config(tmp_path, extra={"datasets": [
+        {"name": "first", "source": "jsonl", "path": "data.jsonl"},
+        {"name": "later", "source": "jsonl", "path": later.name},
+    ]})
+    matrix = load_experiment_matrix(config)
+    output = tmp_path / "out"
+    fail = frozenset({matrix.cells[0].cell_id})
+    make_runner(matrix, output, RecordingExecutor(fail)).run()
+
+    class EditLaterInput(RecordingExecutor):
+        def run_cell(self, cell, **kwargs):
+            later.write_bytes(b"changed")
+            return super().run_cell(cell, **kwargs)
+
+    with pytest.raises(ValueError, match="dataset changed"):
+        make_runner(matrix, output, EditLaterInput(fail), fail_fast=True).run()
+
+
 def test_missing_baseline_warns_and_allows_single_profile(tmp_path: Path) -> None:
     config = mini_config(tmp_path, quantization=["awq"])
     with pytest.warns(UserWarning, match="no fp16 baseline"):

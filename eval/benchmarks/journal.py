@@ -11,11 +11,12 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import stat
 import zlib
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, BinaryIO, Mapping
 
 from benchmarks.jsonio import ensure_dir
 from benchmarks.matrix import MatrixError, canonical_dumps
@@ -86,20 +87,38 @@ class JournalReplay:
     discarded_bytes: int
 
 
+def _journal_fd(name: str, flags: int) -> int:
+    try:
+        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise JournalError(f"cannot safely open journal file {name}: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise JournalError(f"expected a regular unshared journal file: {name}")
+    except (OSError, JournalError):
+        os.close(fd)
+        raise
+    return fd
+
+
 def replay_journal(path: Path) -> JournalReplay:
+    try:
+        with open(path, "rb", opener=_journal_fd) as handle:
+            return _replay(handle.read())
+    except FileNotFoundError:
+        return _replay(b"")
+
+
+def _replay(data: bytes) -> JournalReplay:
     """Read a journal, keeping only the valid prefix.
 
     A truncated last line, a CRC mismatch, or a malformed JSON object at the
     end is reported as ``truncated_tail`` and is *not* applied. Earlier valid
     records are preserved. Refuse recovery if it would discard a later record.
     """
-
-    if not path.exists():
-        return JournalReplay(records=(), valid_bytes=0, truncated_tail=False, discarded_bytes=0)
-
-    data = path.read_bytes()
-    if not data:
-        return JournalReplay(records=(), valid_bytes=0, truncated_tail=False, discarded_bytes=0)
 
     records: list[dict[str, Any]] = []
     offset = 0
@@ -141,13 +160,22 @@ def replay_journal(path: Path) -> JournalReplay:
 def recover_journal_file(path: Path) -> JournalReplay:
     """Replay and truncate a corrupt tail in place so the next append is clean."""
 
-    replay = replay_journal(path)
+    try:
+        with open(path, "r+b", opener=_journal_fd) as handle:
+            return _recover(handle)
+    except FileNotFoundError:
+        return _replay(b"")
+
+
+def _recover(handle: BinaryIO) -> JournalReplay:
+    handle.seek(0)
+    replay = _replay(handle.read())
     if replay.truncated_tail:
-        ensure_dir(path.parent)
-        with path.open("r+b") as handle:
-            handle.truncate(replay.valid_bytes)
-            handle.flush()
-            os.fsync(handle.fileno())
+        if not replay.records:
+            raise JournalError("refusing to truncate a file without a valid journal prefix")
+        handle.truncate(replay.valid_bytes)
+        handle.flush()
+        os.fsync(handle.fileno())
     return replay
 
 
@@ -162,7 +190,7 @@ class ResumeJournal:
     def open(self, *, reset: bool = False) -> JournalReplay:
         ensure_dir(self.path.parent)
         lock_path = self.path.with_name(self.path.name + ".lock")
-        self._lock = lock_path.open("a+")
+        self._lock = open(lock_path, "a+b", opener=_journal_fd)
         try:
             fcntl.flock(self._lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -173,9 +201,8 @@ class ResumeJournal:
             if reset:
                 # Only reset after acquiring the exclusive lock.
                 self.path.unlink(missing_ok=True)
-            replay = recover_journal_file(self.path)
-            self._handle = self.path.open("ab")
-            return replay
+            self._handle = open(self.path, "a+b", opener=_journal_fd)
+            return _recover(self._handle)
         except (JournalError, OSError):
             self.close()
             raise

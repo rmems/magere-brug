@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import random
+import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Never
@@ -12,7 +14,7 @@ from typing import Any, Mapping, Never
 from benchmarks.dataset_support import is_language_modeling
 from benchmarks.datasets import DatasetSpec, LoadedDataset, default_dataset_registry
 from benchmarks.journal import CellState, CommitPoint, JOURNAL_SCHEMA, ResumeJournal
-from benchmarks.jsonio import ensure_dir, write_json
+from benchmarks.jsonio import ensure_dir, json_safe
 from benchmarks.matrix import (
     CellIdentity,
     IncompatibleMatrixError,
@@ -67,7 +69,10 @@ class SessionContext:
 
 
 def cell_artifact_path(output_dir: Path, cell_id: str) -> Path:
-    return output_dir / "cells" / cell_id / "result.json"
+    directory = output_dir / "cells" / cell_id
+    if directory.parent.is_symlink() or directory.is_symlink():
+        raise MatrixError(f"cell output directory contains a symlink: {directory}")
+    return directory / "result.json"
 
 
 def _file_checksum(path: Path) -> str:
@@ -76,11 +81,16 @@ def _file_checksum(path: Path) -> str:
 
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     ensure_dir(path.parent)
-    tmp = path.with_name(path.name + ".tmp")
-    write_json(tmp, dict(payload))
-    with tmp.open("rb") as handle:
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(json_safe(dict(payload)), tmp, indent=2, sort_keys=True, allow_nan=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    except BaseException:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
 
 
 def artifact_is_valid(status: CellStatus, output_dir: Path) -> bool:
@@ -96,7 +106,7 @@ def artifact_is_valid(status: CellStatus, output_dir: Path) -> bool:
     if status.inputs_checksum != inputs_checksum(status.identity.dataset):
         return False
     path = cell_artifact_path(output_dir, status.identity.cell_id())
-    if not path.is_file():
+    if not path.is_file(follow_symlinks=False):
         return False
     return _file_checksum(path) == status.artifact_checksum
 

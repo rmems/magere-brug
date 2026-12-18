@@ -53,6 +53,8 @@ def run_matrix(
     policy = retry if retry is not None else definition.retry
     hooks = hooks or MatrixHooks()
     matrix_dir = output_dir / definition.name
+    if matrix_dir.is_symlink():
+        raise MatrixError(f"matrix output directory is a symlink: {matrix_dir}")
     journal_path = matrix_dir / "journal.jsonl"
     aggregate_path = matrix_dir / "aggregate.json"
     journal = ResumeJournal(journal_path)

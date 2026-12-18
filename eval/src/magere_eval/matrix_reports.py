@@ -121,9 +121,10 @@ def _write_csv_reports(
     path = output_dir / "csv" / f"{report.run_id}.matrix.csv"
     write_csv(path, [_ordered_row(row, _CELL_COLUMNS) for row in report.cells])
     written["csv"] = path
-    if not report.by_family:
-        return
     family_path = output_dir / "csv" / f"{report.run_id}.matrix-family.csv"
+    if not report.by_family:
+        family_path.unlink(missing_ok=True)
+        return
     families = [_ordered_row(row, _FAMILY_COLUMNS) for row in report.by_family]
     for family in families:
         family["execution_kinds"] = ",".join(family["execution_kinds"])

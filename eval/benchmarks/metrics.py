@@ -46,8 +46,6 @@ class MetricsAccumulator:
         self._total = 0
         self._scored = 0
         self._correct = 0
-        self._logprob_sum = 0.0
-        self._predictions = 0
         self._token_count = 0
         self._lm_logprob_sum = 0.0
         self._lm_tokens = 0
@@ -69,8 +67,6 @@ class MetricsAccumulator:
         if language_modeling:
             self._add_language_model(prediction)
             return
-        self._predictions += 1
-        self._logprob_sum += prediction.logprob
         self._token_count += prediction.tokens
 
         expected = record.answer_index if record.is_multiple_choice else record.reference
@@ -96,8 +92,6 @@ class MetricsAccumulator:
         accuracy = self._correct / self._scored if self._scored else None
         if self._lm_tokens:
             perplexity = math.exp(-self._lm_logprob_sum / self._lm_tokens)
-        elif self._predictions:
-            perplexity = math.exp(-self._logprob_sum / self._predictions)
         else:
             perplexity = None
         throughput = self._token_count / total_time_s if total_time_s else None

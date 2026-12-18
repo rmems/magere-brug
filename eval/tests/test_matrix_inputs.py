@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 
 from benchmarks.dataset_types import DatasetRecord, DatasetSpec, LoadedDataset
-from benchmarks.journal import JournalError, ResumeJournal, encode_record
+from benchmarks.journal import CellState, JournalError, ResumeJournal, encode_record
 from benchmarks.matrix import CellIdentity, MatrixError, RetryPolicy, inputs_checksum
+from benchmarks.matrix_runner import MatrixHooks, run_matrix
 from benchmarks.matrix_session import execute_cell
 from benchmarks.models import ModelSpec, Prediction, default_quantization_registry
 from benchmarks.runner import _EvalContext, _evaluate_dataset
@@ -20,6 +21,7 @@ from magere_eval.matrix import CellOutcome, load_experiment_matrix
 from magere_eval.matrix_reports import _render_markdown, write_matrix_reports
 from magere_eval.matrix_runner import build_matrix_report
 from scripts.run_matrix import main
+from tests.journal_fixtures import write_matrix_config
 from tests.matrix_fixtures import RecordingExecutor, make_runner, mini_config
 
 
@@ -60,6 +62,36 @@ def test_journal_preserves_records_after_corruption_and_releases_lock(tmp_path: 
         other.open()
 
 
+def test_skipped_control_binds_journal_input(tmp_path: Path) -> None:
+    path = write_matrix_config(tmp_path)
+    output = tmp_path / "journal"
+    first = run_matrix(path, output)
+    control, trial = (cell.cell_id() for cell in first.definition.cells)
+    Path(first.statuses[trial].artifact_path).unlink()
+
+    class EditAfterSkip(MatrixHooks):
+        def on_commit(self, point, cell_id=None, state=None):
+            if state == CellState.SKIPPED:
+                (tmp_path / "data.jsonl").write_text('{"prompt":"edited","reference":"x"}')
+
+    resumed = run_matrix(path, output, hooks=EditAfterSkip())
+    assert resumed.statuses[control].state == CellState.SKIPPED
+    assert resumed.statuses[trial].state == CellState.FAILED
+    assert "dataset changed" in resumed.statuses[trial].error
+
+
+def test_journal_rebases_skipped_and_kept_paths(tmp_path: Path) -> None:
+    config = write_matrix_config(tmp_path)
+    output = tmp_path / "out"
+    run_matrix(config, output)
+    for name in ("moved", "moved-again"):
+        output = output.rename(tmp_path / name)
+        for status in run_matrix(config, output).statuses.values():
+            assert status.state == CellState.SKIPPED
+            assert Path(status.artifact_path).is_relative_to(output)
+            assert Path(status.artifact_path).is_file()
+
+
 def test_classic_resume_after_moving_config_and_dataset(tmp_path: Path) -> None:
     output = tmp_path / "out"
     for name in ("a", "b"):
@@ -82,9 +114,14 @@ def test_failed_and_skipped_cells_have_csv_rows_and_escaped_headers(tmp_path: Pa
     matrix = load_experiment_matrix(mini_config(tmp_path))
     outcomes = [CellOutcome.failed(matrix.cells[0], "error"), CellOutcome.skipped(matrix.cells[1])]
     report = build_matrix_report(matrix, outcomes, run_id="failed")
+    stale = tmp_path / "csv" / "failed.matrix-family.csv"
+    stale.parent.mkdir()
+    stale.write_text("obsolete")
+
     paths = write_matrix_reports(report, tmp_path, ["csv", "json", "markdown"])
     csv = paths["csv"].read_text(encoding="utf-8")
     assert "failed" in csv and "skipped" in csv
+    assert not stale.exists()
     assert report.completed == 0
     text = "bad\n<script>\x60[link](url)"
     markdown = _render_markdown(replace(report, matrix_name=text, run_id=text, baseline_quantization=text))
@@ -109,12 +146,14 @@ def test_non_mock_score_has_no_synthetic_timings_or_vram(monkeypatch) -> None:
     ctx = _EvalContext(seed=1, telemetry=collect_telemetry_snapshot())
     result = _evaluate_dataset(adapter, profile, dataset, ctx)
     assert result.metrics.accuracy == 1.0
+    assert result.metrics.perplexity is None
     assert result.metrics.throughput is result.metrics.latency_ms is result.metrics.vram_gb is None
 
     monkeypatch.setattr("benchmarks.matrix_session.build_model_adapter", lambda *_: adapter)
     identity = CellIdentity(adapter.spec, "fp16", dataset.spec, 1, "v1")
     metrics = execute_cell(identity, dataset)["metrics"]
     assert metrics["accuracy"] == 1.0
+    assert metrics["perplexity"] is None
     assert metrics["throughput"] is metrics["latency_ms"] is metrics["vram_gb"] is None
 
 

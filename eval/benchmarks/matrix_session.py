@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import random
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Never
 
@@ -57,6 +57,13 @@ class SessionContext:
     journal: ResumeJournal
     config_dir: Path
     aggregate_path: Path
+    local_checksums: dict[str, str | None] = field(default_factory=dict)
+
+    def check_input(self, spec: DatasetSpec, digest: str | None) -> None:
+        if not spec.has_local_input or spec.path is None:
+            return
+        if self.local_checksums.setdefault(spec.path, digest) != digest:
+            raise MatrixError(f"dataset changed during evaluation: {spec.name}")
 
 
 def cell_artifact_path(output_dir: Path, cell_id: str) -> Path:
@@ -350,6 +357,7 @@ def _run_cell(
         if cell_id in ctx.hooks.fail_cell_ids or attempt == ctx.hooks.fail_on_attempt.get(cell_id):
             raise RuntimeError("injected cell failure")
         dataset, digest = _dataset_for(identity, loaded, ctx.config_dir)
+        ctx.check_input(identity.dataset, digest)
         payload = execute_cell(identity, dataset)
         if not identity.dataset.has_local_input:
             payload.update(
@@ -378,6 +386,9 @@ def _process_cell(
     loaded: dict[DatasetSpec, tuple[LoadedDataset, str | None]],
 ) -> None:
     action = decide_action(status, ctx.policy, ctx.matrix_dir)
+    if action is not Action.RUN and status.state is not CellState.FAILED:
+        ctx.check_input(identity.dataset, status.inputs_checksum)
+        status.artifact_path = str(cell_artifact_path(ctx.matrix_dir, identity.cell_id()))
     if action is Action.KEEP:
         return
     if action is Action.SKIP:

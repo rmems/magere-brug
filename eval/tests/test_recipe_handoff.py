@@ -40,6 +40,20 @@ def _native_manifest(source: str) -> dict:
     }
 
 
+@pytest.mark.parametrize("section,field,value", [
+    ("source_artifact", "format", "awq"), ("source_artifact", "format", "binary"),
+    ("generated_artifact", "format", "gptq"), ("generated_artifact", "format", "safetensors"),
+    ("quantization", "method", "awq"),
+])
+def test_native_contract_is_narrower_than_eval(tmp_path, section, field, value) -> None:
+    native = _native_manifest("model.gguf")
+    native[section][field] = value
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    with pytest.raises(ValueError, match=field):
+        load_manifest(path)
+
+
 @pytest.mark.parametrize("version", [2, True, "1", 1.0])
 def test_native_version_requires_supported_integer(tmp_path: Path, version: object) -> None:
     native = _native_manifest("model.gguf")

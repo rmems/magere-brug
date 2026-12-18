@@ -171,6 +171,20 @@ class _NativeArtifact(BaseModel):
         return fields
 
 
+class _NativeSource(_NativeArtifact):
+    format: Literal["safetensors", "gguf", "hf_repo", "local_dir"]
+
+
+class _NativeGenerated(_NativeArtifact):
+    format: Literal["gguf", "ternary", "binary"]
+
+
+class _NativeQuantization(BaseModel):
+    method: Literal["gguf", "ternary", "binary", "none"] | None = None
+    bits: int | None = Field(default=None, strict=True)
+    calibration_dataset: str | None = None
+
+
 class _NativeMetadata(BaseModel):
     schema_version: int = Field(strict=True)
     manifest_id: str
@@ -185,9 +199,9 @@ class _NativeModel(BaseModel):
 class _NativeManifest(BaseModel):
     metadata: _NativeMetadata
     model: _NativeModel
-    source_artifact: _NativeArtifact
-    generated_artifact: _NativeArtifact | None = None
-    quantization: dict[str, Any] | None = None
+    source_artifact: _NativeSource
+    generated_artifact: _NativeGenerated | None = None
+    quantization: _NativeQuantization | None = None
 
     def to_eval_manifest(self, base: Path) -> ModelManifest:
         if self.metadata.schema_version != 1:
@@ -195,17 +209,17 @@ class _NativeManifest(BaseModel):
         generated = []
         if (artifact := self.generated_artifact) is not None:
             fields = artifact.eval_fields(base)
-            quantization = self.quantization or {}
+            quantization = self.quantization or _NativeQuantization()
             fields.update(
                 status=artifact.status or ArtifactStatus.PLANNED,
-                quantization_method=quantization.get("method"),
-                bits=quantization.get("bits"),
-                calibration_dataset=quantization.get("calibration_dataset"),
+                quantization_method=quantization.method,
+                bits=quantization.bits,
+                calibration_dataset=quantization.calibration_dataset,
             )
             generated.append(GeneratedArtifact.model_validate(fields))
         source = self.source_artifact.eval_fields(base)
         if not generated and self.quantization:
-            source.update(quantization_method=self.quantization.get("method"), bits=self.quantization.get("bits"))
+            source.update(quantization_method=self.quantization.method, bits=self.quantization.bits)
         return ModelManifest(
             model_name=self.model.name,
             model_family=self.model.family,

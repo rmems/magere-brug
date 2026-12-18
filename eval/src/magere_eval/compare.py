@@ -13,7 +13,7 @@ from typing import Any
 
 from magere_eval.jsonio import write_text
 from magere_eval.legacy_metrics import input_provenance
-from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, SCHEMA_ROUTE_PRESERVATION_V1
+from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, require_matching_experiment_id, restore_identity
 from magere_eval.legacy_values import is_nonnegative_int, validate_pairing_context
 from magere_eval.markdown import markdown_text
 from magere_eval.report_id import validate_run_id
@@ -174,29 +174,8 @@ def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]
         row["_input_report"] = identity
         row["input_provenance"] = input_provenance(raw)
         if isinstance(provenance, dict):
-            _restore_identity(row, provenance)
+            restore_identity(row, provenance, CompareError)
     return rows
-
-
-def _declared_trial(row: dict[str, Any], provenance: dict[str, Any]) -> Any:
-    trial = provenance.get("experiment_id")
-    if row.get("schema") == SCHEMA_ROUTE_PRESERVATION_V1 and "extra_experiment_id" not in row:
-        legacy_label = f"route-preservation-block{row.get('block_index')}-{row.get('arm')}"
-        if trial == legacy_label:
-            return None
-    return trial
-
-
-def _restore_identity(row: dict[str, Any], provenance: dict[str, Any]) -> None:
-    trial = _declared_trial(row, provenance)
-    issue = provenance.get("issue")
-    # Older exports preferred the issue until they began storing both fields.
-    if trial is None or "extra_issue" not in row:
-        if issue is not None and row.get("extra_experiment_id") == issue:
-            row["extra_experiment_id"] = None
-    declared = {"extra_experiment_id": trial, "extra_issue": issue}
-    _require_matching_experiment_id(row.get("block_index"), row, declared)
-    row.update({key: value for key, value in declared.items() if value is not None})
 
 
 def load_experiment_rows(
@@ -364,20 +343,10 @@ def _require_matching_context(
             f"incompatible comparison context for block={block}: "
             + ", ".join(mismatches)
         )
-    _require_matching_experiment_id(block, base, treat)
+    require_matching_experiment_id(block, base, treat, CompareError)
     cross_file = any(base.get(k) != treat.get(k) for k in ("source_path", "_input_report"))
     if cross_file and any(base.get(key) is None for key in context_keys):
         raise CompareError(f"insufficient comparison context for block={block}")
-
-
-def _require_matching_experiment_id(
-    block: Any, base: dict[str, Any], treat: dict[str, Any]
-) -> None:
-    for field in ("experiment_id", "issue"):
-        left = base.get(f"extra_{field}")
-        right = treat.get(f"extra_{field}")
-        if left is not None and right is not None and left != right:
-            raise CompareError(f"incompatible {field} for block={block}")
 
 
 def _sort_key_block_arm(row: dict[str, Any]) -> tuple[Any, ...]:

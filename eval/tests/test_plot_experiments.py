@@ -127,6 +127,28 @@ def test_normalized_blocks_cannot_join_conflicting_trials(tmp_path, field):
         report(path, tmp_path)
 
 
+@pytest.mark.parametrize("key", ["experiment_id", "issue"])
+def test_plot_rejects_conflicting_report_provenance(tmp_path, key):
+    raw = _normalized_archive(provenance={key: "report"})
+    raw["results"][0]["extra_" + key] = "row"
+    with pytest.raises(ValueError, match=key):
+        report(_write_raw(tmp_path, "mismatch.json", raw), tmp_path)
+
+
+def test_declared_gap_stays_with_its_observation_context(tmp_path):
+    raw = _normalized([
+        {"arm": "expert_only", "block_index": block, "route_top1_agreement": 0.4,
+         "context": {"mode": "legacy"}, "split": "test"}
+        for block in (0, 2)
+    ])
+    raw["run"].update(blocks=[0, 1, 2], arms=["expert_only"])
+    _, payload = report(_write_raw(tmp_path, "gap.json", raw), tmp_path)
+    cohort, = payload["cohorts"]
+    route = next(m for m in cohort["metrics"] if m["name"] == "route_top1_agreement")
+    values = {o["block_index"]: o["value"] for o in route["observations"]}
+    assert values == {0: 0.4, 1: None, 2: 0.4}
+
+
 def test_plot_rejects_conflicting_schema_before_assigning_units(tmp_path):
     raw = _normalized_archive()
     raw["results"][0]["schema"] = "magere_eval.route_preservation.v1"

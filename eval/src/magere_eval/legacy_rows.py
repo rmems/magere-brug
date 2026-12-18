@@ -7,8 +7,9 @@ from typing import Any
 
 from magere_eval.legacy_schema import (
     EXPERIMENT_METRICS, EXPERIMENT_SCHEMAS, SCHEMA_MULTIBLOCK_V1,
-    declared_schema_version, is_supported_schema_version,
+    declared_schema_version, is_supported_schema_version, restore_identity,
 )
+from magere_eval.report_models import CONTEXT_KEYS
 from magere_eval.legacy_values import is_nonnegative_int, require_finite_metric
 
 
@@ -17,12 +18,17 @@ def normalized_rows(raw: dict[str, Any], path: Path) -> list[dict[str, Any]]:
     rows = raw["results"]
     if not isinstance(rows, list):
         raise ValueError(f"{path}: results must be an array of objects")
+    checked = []
     for index, row in enumerate(rows):
         _require_result_row(row, path, index)
         if row.get("schema", raw["run"]["schema"]) != raw["run"]["schema"]:
             raise ValueError(f"{path}: results[{index}] schema differs from run schema")
-    _require_one_trial(rows)
-    return _with_declared_gaps(raw["run"], rows)
+        normalized = {"schema": raw["run"]["schema"], **row}
+        if isinstance(raw.get("provenance"), dict):
+            restore_identity(normalized, raw["provenance"])
+        checked.append(normalized)
+    _require_one_trial(checked)
+    return _with_declared_gaps(raw["run"], checked)
 
 
 def _require_one_trial(rows: list[dict[str, Any]]) -> None:
@@ -55,14 +61,22 @@ def _require_arms(arms: Any) -> None:
 
 def _pad_rows(rows: list[dict[str, Any]], blocks: list[int], arms: list[str]) -> list[dict[str, Any]]:
     present = {(r.get("block_index"), r["arm"]) for r in rows}
-    context = {k: rows[0].get(k) for k in ("model_family", "tokens", "seed", "source_path")}
-    missing = [
-        {**context, "block_index": block, "arm": arm}
-        for block in dict.fromkeys(blocks)
-        for arm in dict.fromkeys(arms)
-        if (block, arm) not in present
-    ]
-    return rows + missing
+    padded = list(rows)
+    for arm in dict.fromkeys(arms):
+        missing = [block for block in dict.fromkeys(blocks) if (block, arm) not in present]
+        if missing:
+            context = _gap_context(rows, arm)
+            padded.extend({**context, "block_index": block, "arm": arm} for block in missing)
+    return padded
+
+
+def _gap_context(rows: list[dict[str, Any]], arm: str) -> dict[str, Any]:
+    candidates = [row for row in rows if row["arm"] == arm] or rows
+    keys = {"model_family", "tokens", "seed", "source_path", "context", *CONTEXT_KEYS}
+    contexts = [{k: row[k] for k in keys.intersection(row)} for row in candidates]
+    if any(context != contexts[0] for context in contexts[1:]):
+        raise ValueError(f"ambiguous context for missing blocks of {arm}")
+    return contexts[0]
 
 
 def require_legacy_metadata(raw: dict[str, Any]) -> None:

@@ -79,6 +79,8 @@ the dataset catalog. An explicit revision takes precedence.
 Named datasets can fall back to bundled samples when the Hub is unavailable.
 Split expressions require matching Hub or cached rows.
 Check `dataset_fallback` and `dataset_resolved_revision` in each cell report.
+A failed online refresh that reuses cached Hub rows sets `dataset_stale`
+independently of fixture fallback.
 
 Use separate `--output-dir` paths for independent campaigns. For journal
 runs set the seed and selected datasets in the config. Both runners use

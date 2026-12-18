@@ -278,6 +278,7 @@ def provenance_from_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         "dataset_cache_key": metadata.get("cache_key_digest"),
         "dataset_load_source": metadata.get("source"),
         "dataset_fallback": bool(metadata.get("fallback")),
+        "dataset_stale": bool(metadata.get("stale")),
         "dataset_hf_error": metadata.get("hf_error"),
     }
 

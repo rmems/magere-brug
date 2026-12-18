@@ -18,6 +18,7 @@ from benchmarks.dataset_hf_pin import (
     is_commit_sha,
     prepared_cache_dir,
     resolve_dataset_revision,
+    validate_dataset_repo,
 )
 from benchmarks.dataset_jsonl import (
     apply_max_samples,
@@ -306,6 +307,7 @@ def _require_cache_dir(spec: MappedHfSpec) -> Path:
 def _require_fetch_spec(spec: MappedHfSpec) -> None:
     if not spec.hf_id:
         raise ValueError(f"hf dataset '{spec.name}' is missing hf_id")
+    validate_dataset_repo(spec.hf_id)
     if spec.max_samples is not None and spec.max_samples < 0:
         raise ValueError("max_samples must be non-negative")
     _require_cache_dir(spec)
@@ -417,6 +419,7 @@ def _load_hf_rows(spec: MappedHfSpec, revision: str | None) -> Iterable[Any]:
 def _call_hf_loader(
     loader: Callable[..., Any], spec: MappedHfSpec, kwargs: dict[str, Any]
 ) -> Iterable[Any]:
+    validate_dataset_repo(spec.hf_id)
     if spec.hf_subset:
         return loader(f"hf://datasets/{spec.hf_id}", spec.hf_subset, **kwargs)
     return loader(f"hf://datasets/{spec.hf_id}", **kwargs)

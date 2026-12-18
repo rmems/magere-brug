@@ -256,7 +256,8 @@ def test_hub_results_are_rechecked_on_resume(tmp_path, monkeypatch) -> None:
 
     def load(spec, **kwargs):
         source, revision, fallback, prompt = next(pending)
-        metadata = {"source": source, "resolved_revision": revision, "fallback": fallback}
+        metadata = {"source": source, "resolved_revision": revision,
+                    "fallback": fallback, "stale": source == "hf_cache"}
         if not fallback:
             metadata.update(hf_id="owner/toy", hf_subset="subset")
         return [DatasetRecord(prompt, "a")], metadata
@@ -278,9 +279,30 @@ def test_hub_results_are_rechecked_on_resume(tmp_path, monkeypatch) -> None:
         assert artifact["dataset_hf_subset"] == (None if fallback else "subset")
         assert artifact["dataset_resolved_revision"] == revision
         assert artifact["dataset_fallback"] is fallback
+        assert artifact["dataset_stale"] is (source == "hf_cache")
         digests.append(status.inputs_checksum)
     assert digests[2] == digests[3]  # Same snapshot via cache.
     assert len(set(digests)) == 4
+
+
+def test_classic_reports_distinguish_stale_cache_from_fixture(tmp_path, monkeypatch):
+    import csv
+
+    def load(spec, **kwargs):
+        return [DatasetRecord("q", "a")], {"source": "hf_cache", "stale": True}
+
+    monkeypatch.setattr("benchmarks.dataset_support.load_with_fallback", load)
+    config = mini_config(tmp_path, quantization=["fp16"],
+                         extra={"datasets": [{"name": "lambada", "source": "lambada"}]})
+    matrix = load_experiment_matrix(config)
+    out = tmp_path / "reports"
+    cell = make_runner(matrix, out, formats=["json", "csv"]).run().cells[0]
+    folder = out / "cells" / cell["cell_id"]
+    row = json.loads(next((folder / "json").glob("*.json")).read_bytes())["results"][0]
+    assert row["dataset_stale"] is True and row["dataset_fallback"] is False
+    with next((folder / "csv").glob("*.csv")).open(newline="") as stream:
+        row = next(csv.DictReader(stream))
+    assert row["dataset_stale"] == "True" and row["dataset_fallback"] == "False"
 
 
 def test_journal_minimum_sample_count_changes_identity() -> None:

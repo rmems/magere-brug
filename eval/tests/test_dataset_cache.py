@@ -37,7 +37,7 @@ def _fetch(spec: DatasetSpec) -> FetchResult:
     return FetchResult([DatasetRecord("prompt", "answer")], "hf://datasets/owner/toy", spec.revision)
 
 
-def _offline(*args):
+def _offline(*args, **kwargs):
     pytest.fail("offline reuse must not fetch or resolve a revision")
 
 
@@ -269,6 +269,28 @@ def test_piqa_default_pin_and_split_expression(tmp_path, monkeypatch) -> None:
     assert [call["revision"] for call in captured] == ["142c51238b3ca2bc61e9a075913871b8b600e8e1", "b" * 40]
     assert all(call["split"] == "validation[:1]" for call in captured)
     assert all("[" not in child.name for child in tmp_path.rglob("*"))
+
+
+@pytest.mark.parametrize("hf_id", [
+    "buckets/owner/name", "buckets/demo", "json", "parquet", "text", "imagefolder",
+    "../local", "owner/name/config", "https://example.com/repo", "bad--name", "repo.git",
+])
+def test_pinned_hub_loads_require_dataset_repository_ids(tmp_path, monkeypatch, hf_id) -> None:
+    pin = "c" * 40
+    monkeypatch.setattr(dataset_mapped_cache, "hf_load_dataset", _offline)
+    monkeypatch.setattr(dataset_cache_hf, "hf_load_dataset", _offline)
+    mapped = MappedHfSpec("toy", hf_id, None, "test", revision=pin, cache_dir=tmp_path)
+    with pytest.raises(ValueError, match="repository"):
+        dataset_cache_hf.load_hf_split(hf_id, None, "test", pin, tmp_path)
+    with pytest.raises(ValueError, match="repository"):
+        dataset_mapped_cache._load_hf_rows(mapped, pin)
+    spec = DatasetSpec("toy", source="hf", hf_id=hf_id, revision=pin)
+    with pytest.raises(ValueError, match="repository"):
+        dataset_hf_pin.resolve_dataset_revision(spec)
+    with pytest.raises(ValueError, match="repository"):
+        DatasetCache(tmp_path, CacheMode.OFFLINE).load(spec, _offline)
+    with pytest.raises(ValueError, match="repository"):
+        records_from_hf(mapped, _offline, allow_fetch=False)
 
 
 def test_hub_prepared_cache_is_isolated_by_pin(tmp_path, monkeypatch) -> None:

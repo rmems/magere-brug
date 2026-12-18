@@ -67,6 +67,7 @@ class DatasetResult:
     dataset_fallback: bool = False
     dataset_hf_error: str | None = None
     execution_kind: str | None = None
+    dataset_stale: bool = False
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -405,6 +406,7 @@ def _evaluate_dataset(
         dataset_cache_key=provenance["dataset_cache_key"],
         dataset_load_source=provenance["dataset_load_source"],
         dataset_fallback=provenance["dataset_fallback"],
+        dataset_stale=provenance["dataset_stale"],
         dataset_hf_error=provenance["dataset_hf_error"],
     )
 
@@ -422,6 +424,7 @@ def _dataset_row(result: DatasetResult) -> dict[str, Any]:
         "dataset_cache_key": result.dataset_cache_key,
         "dataset_load_source": result.dataset_load_source,
         "dataset_fallback": result.dataset_fallback,
+        "dataset_stale": result.dataset_stale,
         "dataset_hf_error": result.dataset_hf_error,
         "quantization": result.quantization.name,
         "precision": result.quantization.precision,

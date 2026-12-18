@@ -23,6 +23,29 @@ else:
 _COMMIT_SHA = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
 
 
+# Datasets 5.2 routes these names to packaged loaders even with the Hub URI prefix.
+# Apply the same checks when reading a cache without the optional Hub packages.
+_PACKAGED_LOADERS = frozenset(
+    "csv json pandas parquet arrow text conll imagefolder audiofolder videofolder meshfolder "
+    "pdffolder niftifolder webdataset xml hdf5 eval lance tsfile iceberg vortex mmcif pdb "
+    "genbank fasta fastq harbor".split()
+)
+_REPO_ID = re.compile(r"(?:\b[\w.-]{1,96}\b/)?\b[\w.-]{1,96}\b", re.ASCII)
+
+
+def validate_dataset_repo(hf_id: str) -> None:
+    if (
+        not isinstance(hf_id, str)
+        or not _REPO_ID.fullmatch(hf_id)
+        or hf_id.startswith("buckets/")
+        or hf_id in _PACKAGED_LOADERS
+        or hf_id.endswith((".git", ".py"))
+        or ".." in hf_id
+        or "--" in hf_id
+    ):
+        raise ValueError(f"invalid Hub dataset repository ID: {hf_id!r}")
+
+
 def is_commit_sha(revision: str | None) -> bool:
     return revision is not None and _COMMIT_SHA.fullmatch(revision) is not None
 
@@ -41,6 +64,9 @@ def dataset_source_uri(hf_id: str, subset: str | None, revision: str) -> str:
 
 
 def resolve_dataset_revision(spec: DatasetSpec) -> str:
+    if not spec.hf_id:
+        raise ValueError(f"hf dataset {spec.name!r} is missing hf_id")
+    validate_dataset_repo(spec.hf_id)
     revision = requested_revision(spec)
     if _COMMIT_SHA.fullmatch(revision):
         return revision
@@ -49,8 +75,6 @@ def resolve_dataset_revision(spec: DatasetSpec) -> str:
             "huggingface_hub is required to resolve Hugging Face revisions; "
             "run with `uv run --frozen --extra hub` from eval/"
         )
-    if not spec.hf_id:
-        raise ValueError(f"hf dataset {spec.name!r} is missing hf_id")
     try:
         resolved = HfApi().dataset_info(spec.hf_id, revision=revision).sha
     except HUB_TRANSPORT_ERRORS as exc:

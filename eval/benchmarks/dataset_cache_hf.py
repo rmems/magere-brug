@@ -15,6 +15,7 @@ from benchmarks.dataset_hf_pin import (
     is_commit_sha,
     prepared_cache_dir,
     resolve_dataset_revision,
+    validate_dataset_repo,
 )
 from benchmarks.dataset_jsonl import row_as_dict
 from benchmarks.dataset_validation import validate_record
@@ -54,6 +55,7 @@ def load_hf_split(
     revision: str,
     cache_dir: Path,
 ) -> Any:
+    validate_dataset_repo(hf_id)
     if hf_load_dataset is None:
         raise ImportError(
             "datasets is required for Hugging Face sources; "

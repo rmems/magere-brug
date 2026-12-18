@@ -46,7 +46,7 @@ from benchmarks.dataset_cache_models import (
     parse_cache_mode,
     utc_timestamp,
 )
-from benchmarks.dataset_hf_pin import is_commit_sha
+from benchmarks.dataset_hf_pin import is_commit_sha, validate_dataset_repo
 from benchmarks.dataset_support import catalog_entry
 from benchmarks.dataset_types import DatasetSpec
 from benchmarks.dataset_validation import required_min_samples, validate_sample_count
@@ -80,6 +80,8 @@ class DatasetCache:
     def key_for(
         self, spec: DatasetSpec, *, resolved_revision: str | None = None
     ) -> CacheKey:
+        if spec.hf_id:
+            validate_dataset_repo(spec.hf_id)
         return cache_key_for(spec, resolved_revision=resolved_revision)
 
     def entry_dir(self, key: CacheKey) -> Path:

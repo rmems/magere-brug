@@ -383,6 +383,7 @@ def _run_cell(
                 dataset_hf_subset=dataset.metadata.get("hf_subset"),
                 dataset_resolved_revision=dataset.metadata.get("resolved_revision"),
                 dataset_fallback=bool(dataset.metadata.get("fallback")),
+                dataset_stale=bool(dataset.metadata.get("stale")),
                 inputs_checksum=digest,
             )
         elif inputs_checksum(identity.dataset) != digest:

@@ -52,6 +52,9 @@ impl Recipe {
         let path = self.resolve_reference(reference).ok_or_else(|| {
             format!("inputs.source_manifest '{reference}' could not be resolved to a file on disk")
         })?;
+        // Freeze directory aliases, retaining the name of a final file symlink.
+        let path = crate::registry_io::canonicalize_parent(&path)
+            .ok_or_else(|| format!("cannot resolve manifest directory for {}", path.display()))?;
         let source = read_validated_manifest(path)?;
         validate_local_source_artifact(&source)?;
         Ok(source)

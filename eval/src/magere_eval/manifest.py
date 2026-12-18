@@ -172,6 +172,22 @@ class _NativeArtifact(BaseModel):
 
 class _NativeSource(_NativeArtifact):
     format: Literal["safetensors", "gguf", "hf_repo", "local_dir"]
+    path: str = Field(min_length=1)
+    dtype_summary: str | None = None
+
+    def eval_fields(self, base: Path) -> dict[str, Any]:
+        fields = super().eval_fields(base)
+        if self.format == "safetensors":
+            path = Path(fields["path"])
+            if path.exists() and not path.is_file():
+                raise ValueError("native safetensors source must be a regular file")
+        if self.format == "gguf" and self.dtype_summary:
+            widths = {"fp32": 32, "fp16": 16, "f16": 16, "bf16": 16,
+                      "int8": 8, "int4": 4, "q6_k": 6, "q5_k": 5}
+            fields["bits"] = widths.get(self.dtype_summary)
+            if fields["bits"] is None:
+                fields["quantization_method"] = "unknown"
+        return fields
 
 
 class _NativeGenerated(_NativeArtifact):
@@ -225,7 +241,8 @@ class _NativeManifest(BaseModel):
             generated.append(GeneratedArtifact.model_validate(fields))
         source = self.source_artifact.eval_fields(base)
         if not generated and self.quantization:
-            source.update(quantization_method=self.quantization.method, bits=self.quantization.bits)
+            source.setdefault("quantization_method", self.quantization.method)
+            source.setdefault("bits", self.quantization.bits)
         return ModelManifest(
             model_name=self.model.name,
             model_family=self.model.family,

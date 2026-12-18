@@ -151,7 +151,7 @@ fn symlink_target(path: &Path) -> Option<PathBuf> {
     })
 }
 
-fn canonicalize_parent(path: &Path) -> Option<PathBuf> {
+pub(crate) fn canonicalize_parent(path: &Path) -> Option<PathBuf> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())?;

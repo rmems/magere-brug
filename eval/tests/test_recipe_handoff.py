@@ -225,6 +225,67 @@ def test_handoff_rejects_missing_or_external_source(tmp_path: Path, source_forma
             load_manifest(handoff)
 
 
+@pytest.mark.parametrize("source", [{"format": "gguf"}, {"format": "gguf", "path": ""}])
+def test_generated_file_still_needs_source_identity(tmp_path: Path, source: dict) -> None:
+    native = _native_manifest("model.gguf")
+    native["source_artifact"] = source
+    (tmp_path / "model.ternary").write_bytes(b"fixture")
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    with pytest.raises(ValueError, match="source_artifact.path"):
+        load_manifest(path)
+
+
+def test_native_safetensors_source_cannot_be_a_directory(tmp_path: Path) -> None:
+    native = _native_manifest("shard.safetensors")
+    native["source_artifact"]["format"] = "safetensors"
+    native["generated_artifact"]["status"] = "planned"
+    (tmp_path / "shard.safetensors").mkdir()
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    with pytest.raises(ValueError, match="regular file"):
+        load_manifest(path)
+
+
+@pytest.mark.parametrize("planned", [True, False])
+def test_six_bit_gguf_never_uses_four_bit_preset(tmp_path: Path, planned: bool) -> None:
+    native = _native_manifest("model.gguf")
+    native["source_artifact"]["dtype_summary"] = "q6_k"
+    if planned:
+        native["generated_artifact"]["status"] = "planned"
+    else:
+        del native["generated_artifact"], native["quantization"]
+    (tmp_path / "model.gguf").write_bytes(b"fixture")
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    result = run_artifact_smoke(path, tmp_path / "out", ["json"])["result"]
+    assert result["status"] == "success"
+    assert result["bits"] == 6
+    assert result["perplexity"] is None
+
+
+def test_recipe_pins_source_directory_alias(tmp_path: Path) -> None:
+    for version in ("v1", "v2"):
+        root = tmp_path / version
+        root.mkdir()
+        _write_json(root / "native.json", _native_manifest("model.gguf"))
+        (root / "model.gguf").write_bytes(version.encode())
+        (root / "model.ternary").write_bytes(version.encode())
+    alias = tmp_path / "current"
+    alias.symlink_to(tmp_path / "v1", target_is_directory=True)
+    _write_json(tmp_path / "recipe.json", {
+        "recipe_id": "pin-source",
+        "type": "register",
+        "inputs": {"source_manifest": "current/native.json"},
+        "handoff": {"quantization_eval": {"enabled": True, "status": "ready"}},
+    })
+    _apply_default_recipe(tmp_path)
+    alias.unlink()
+    alias.symlink_to(tmp_path / "v2", target_is_directory=True)
+    model = load_manifest(tmp_path / "handoff" / "toy-v1.json")
+    assert Path(model.source_artifact.path).samefile(tmp_path / "v1" / "model.gguf")
+
+
 def test_symlinked_native_manifest_uses_named_directory(tmp_path: Path) -> None:
     target = tmp_path / "elsewhere"
     target.mkdir()

@@ -164,6 +164,20 @@ def test_empty_legacy_and_regeneration_cannot_leave_stale_csv(tmp_path):
     assert not (tmp_path / "reports" / "csv" / "plot-report.csv").exists()
 
 
+def test_custom_raw_arms_require_normalization(tmp_path):
+    raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_bytes())
+    for block in raw["chain"]["per_block"]:
+        block["control"] = block.pop("fp16_control")
+        block["trial"] = block.pop("expert_only")
+    path = tmp_path / "custom.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="--arms"):
+        report(path, tmp_path)
+    path.write_text(json.dumps(import_experiment(path, arms=("control", "trial")).to_payload()))
+    _, payload = report(path, tmp_path)
+    assert payload["cohorts"]
+
+
 def test_malformed_legacy_blocks_are_rejected_not_silently_removed(tmp_path):
     raw = json.loads((FIXTURES / "multiblock_metrics.sample.json").read_text())
     raw["chain"]["per_block"].append(None)

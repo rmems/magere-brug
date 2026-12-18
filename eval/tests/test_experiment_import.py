@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import tempfile
 from pathlib import Path
@@ -383,6 +384,34 @@ def test_unknown_shape_fails() -> None:
         path.write_text(json.dumps({"hello": "world"}), encoding="utf-8")
         with pytest.raises(ExperimentImportError, match="unknown"):
             import_experiment(path)
+
+
+@pytest.mark.parametrize("field", ["extra_experiment_id", "extra_issue"])
+def test_complete_pairs_must_share_trial_across_blocks(field) -> None:
+    rows = load_experiment_rows([FIXTURES / "multiblock_metrics.sample.json"])
+    for row in rows:
+        row[field] = f"trial-{row['block_index']}"
+    with pytest.raises(CompareError, match="experiment_id|issue"):
+        build_comparison(rows)
+
+
+@pytest.mark.parametrize("name", ["multiblock_metrics", "multiblock_expert_only_4block", "route_preservation"])
+def test_fixture_marker_survives_standalone_csv(tmp_path, name) -> None:
+    imported = import_experiment(FIXTURES / f"{name}.sample.json")
+    path = write_import_reports(imported, tmp_path, formats=["csv"])["csv"]
+    with path.open(newline="") as stream:
+        assert {row["input_provenance"] for row in csv.DictReader(stream)} == {"fixture"}
+
+
+@pytest.mark.parametrize("metric,column", [("expert_load_js", "d_js"), ("seconds", "d_seconds")])
+def test_markdown_shows_the_only_shared_metric(tmp_path, metric, column) -> None:
+    from magere_eval.compare import write_comparison_reports
+
+    rows = [{"arm": arm, "block_index": 0, metric: i} for i, arm in enumerate(("fp16_control", "expert_only"))]
+    result = build_comparison(rows)
+    path = write_comparison_reports(result, tmp_path, run_id="pair", formats=["markdown"])["markdown"]
+    text = path.read_text()
+    assert column in text and "1.0000" in text
 
 
 def test_write_import_reports() -> None:

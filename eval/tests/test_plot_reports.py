@@ -137,6 +137,7 @@ def test_empty_partial_and_failed_rows_remain_visible(tmp_path):
 @pytest.mark.parametrize(
     "change",
     [
+        {"metrics": []},
         {"execution_kind": "mock", "metric_provenance": "measured"},
         {"execution_kind": "metadata-only", "metric_provenance": "measured"},
         {

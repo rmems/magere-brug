@@ -5,8 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from magere_eval.experiment_import import SCHEMA_MULTIBLOCK_V1
-from magere_eval.legacy_schema import GATE_ALIASES, EXPERIMENT_METRICS
+from magere_eval.legacy_schema import GATE_ALIASES, EXPERIMENT_METRICS, SCHEMA_MULTIBLOCK_V1
 from magere_eval.legacy_values import require_finite_metric
 from magere_eval.report_models import CONTEXT_KEYS, EvidenceRecord, PreparedMetric
 

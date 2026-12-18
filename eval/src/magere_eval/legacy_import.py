@@ -65,6 +65,9 @@ def _padded_blocks(
 
 def _padded_entry(block: int, entry: dict[str, Any] | None) -> dict[str, Any]:
     merged = dict(entry or {"block": block})
+    for key, value in merged.items():
+        if key not in ARMS and isinstance(value, dict) and not value.keys().isdisjoint(RAW_METRIC_KEYS):
+            raise ValueError(f"custom arm {key!r}: import with --arms and plot the normalized report")
     for arm in ARMS:
         _ensure_arm_object(merged, arm)
     return merged

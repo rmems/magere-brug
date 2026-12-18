@@ -17,6 +17,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from magere_eval.legacy_metrics import input_provenance
 from magere_eval.legacy_schema import (
     SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1, SCHEMA_VERSION_KEYS,
     declared_schema_version, experiment_identity, is_supported_schema_version,
@@ -533,8 +534,7 @@ def _validate_formats(formats: list[str]) -> None:
     unknown = [f for f in formats if f not in _SUPPORTED_REPORT_FORMATS]
     if unknown:
         raise ExperimentImportError(
-            f"unsupported report formats: {unknown}; "
-            f"allowed={sorted(_SUPPORTED_REPORT_FORMATS)}"
+            f"unsupported report formats: {unknown}; allowed={sorted(_SUPPORTED_REPORT_FORMATS)}"
         )
 
 
@@ -574,7 +574,9 @@ def write_import_reports(
     if "json" in formats:
         written["json"] = _write_json_report(output_dir, rid, payload)
     if "csv" in formats:
-        written["csv"] = _write_csv_report(output_dir, rid, payload["results"])
+        origin = input_provenance(payload)
+        rows = [dict(row, input_provenance=origin) for row in payload["results"]]
+        written["csv"] = _write_csv_report(output_dir, rid, rows)
     if not written:
         raise ExperimentImportError("no report formats selected")
     return written

@@ -1,7 +1,7 @@
 {
   "provenance": {
     "issue": "GH #68 / Linear RM-255",
-    "agent": "fixture-4block",
+    "agent": "fixture",
     "scale_policy": "per-tensor scales"
   },
   "chain": {

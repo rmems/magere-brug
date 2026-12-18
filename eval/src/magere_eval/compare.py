@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from magere_eval.jsonio import write_text
 from magere_eval.legacy_metrics import input_provenance
 from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, SCHEMA_ROUTE_PRESERVATION_V1
 from magere_eval.legacy_values import is_nonnegative_int, validate_pairing_context
@@ -60,6 +61,12 @@ _MARKDOWN_COLUMNS = (
     ("resid_base", "baseline_resid_in_drift"),
     ("resid_treat", "treatment_resid_in_drift"),
     ("d_resid", "delta_resid_in_drift"),
+    ("js_base", "baseline_expert_load_js"),
+    ("js_treat", "treatment_expert_load_js"),
+    ("d_js", "delta_expert_load_js"),
+    ("seconds_base", "baseline_seconds"),
+    ("seconds_treat", "treatment_seconds"),
+    ("d_seconds", "delta_seconds"),
 )
 
 class CompareError(ValueError):
@@ -404,9 +411,16 @@ def _build_by_block_rows(
     treatment_arm: str,
 ) -> list[dict[str, Any]]:
     by_block: list[dict[str, Any]] = []
+    declared: dict[str, Any] = {}
     for block in _block_order(by_key):
         entry = _pair_block_entry(block, by_key, baseline_arm, treatment_arm)
         if entry is not None:
+            for arm in (baseline_arm, treatment_arm):
+                row = by_key[block, arm]
+                _require_matching_experiment_id(block, declared, row)
+                for key in ("extra_experiment_id", "extra_issue"):
+                    if row.get(key) is not None:
+                        declared[key] = row[key]
             by_block.append(entry)
     if not by_block:
         raise CompareError("no baseline/treatment block pairs to compare")
@@ -460,8 +474,7 @@ def _write_csv(result: CompareResult, output_dir: Path, run_id: str) -> Path:
 
 def _write_markdown(result: CompareResult, output_dir: Path, run_id: str) -> Path:
     mpath = output_dir / "markdown" / f"{run_id}.compare.md"
-    mpath.parent.mkdir(parents=True, exist_ok=True)
-    mpath.write_text(_markdown_table(result), encoding="utf-8")
+    write_text(mpath, _markdown_table(result))
     return mpath
 
 

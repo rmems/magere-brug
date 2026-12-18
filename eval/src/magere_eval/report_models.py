@@ -92,7 +92,7 @@ class EvidenceRecord(RenderingModel):
     repeat_count: Count | None = None
     seed_policy: Text = "unknown"
     block_index: Count | None = None
-    metrics: list[PreparedMetric]
+    metrics: list[PreparedMetric] = Field(min_length=1)
     source_artifacts: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="after")

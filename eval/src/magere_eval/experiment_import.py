@@ -19,9 +19,9 @@ from typing import Any
 
 from magere_eval.legacy_schema import (
     SCHEMA_MULTIBLOCK_V1, SCHEMA_ROUTE_PRESERVATION_V1, SCHEMA_VERSION_KEYS,
-    declared_schema_version, is_supported_schema_version,
+    declared_schema_version, experiment_identity, is_supported_schema_version,
 )
-from magere_eval.legacy_values import multiblock_layout
+from magere_eval.legacy_values import is_nonnegative_int, multiblock_layout
 from magere_eval.report_id import validate_run_id
 
 
@@ -135,10 +135,7 @@ class ExperimentImportResult:
             "benchmark_linkage": {
                 "peira_run_id": rid,
                 "report_path": self.source_path,
-                "experiment_id": (
-                    (self.provenance or {}).get("experiment_id")
-                    or (self.provenance or {}).get("issue")
-                ),
+                "experiment_id": experiment_identity(self.provenance)["experiment_id"],
             },
             "results": [row.to_report_row() for row in self.rows],
         }
@@ -362,8 +359,7 @@ def _row_from_arm_metrics(
                 metrics.get("block_output_drift_relative_norm")
             ),
             "decision": (ctx.decision or {}).get("decision") if ctx.decision else None,
-            "experiment_id": ctx.provenance.get("experiment_id") or ctx.provenance.get("issue"),
-            "issue": ctx.provenance.get("issue"),
+            **experiment_identity(ctx.provenance),
         },
     )
 
@@ -457,6 +453,7 @@ def _route_row(
     pilot: dict[str, Any],
     summary: list[Any],
     source_path: str,
+    provenance: dict[str, Any],
 ) -> ImportedExperimentRow:
     observed = _summary_map(summary)
     mode = str(pilot.get("mode") or "unknown")
@@ -468,7 +465,7 @@ def _route_row(
         source_path=source_path,
         model_family=raw.get("model_family"),
         arm=mode,
-        block_index=_as_int(pilot.get("block")),
+        block_index=pilot["block"],
         route_top1_agreement=observed.get("router_top1_agreement"),
         route_top2_agreement=observed.get("router_top2_set_agreement"),
         block_output_cosine=observed.get("block_output_cosine"),
@@ -483,6 +480,7 @@ def _route_row(
         seconds=None,
         pack_basename=str(pack_basename) if pack_basename is not None else None,
         extra={
+            **experiment_identity(provenance),
             "mode": mode,
             "produced_by": raw.get("produced_by"),
             "certification": raw.get("certification"),
@@ -500,12 +498,12 @@ def import_route_preservation(
     summary = raw.get("summary")
     if not isinstance(pilot, dict) or not isinstance(summary, list):
         raise ExperimentImportError("route-preservation report missing pilot/summary")
-    row = _route_row(raw, pilot, summary, source_path)
-    provenance = {
-        "produced_by": raw.get("produced_by"),
-        "model_family": raw.get("model_family"),
-        "experiment_id": f"route-preservation-block{pilot.get('block')}-{row.arm}",
-    }
+    if not is_nonnegative_int(pilot.get("block")):
+        raise ExperimentImportError("pilot.block must be a nonnegative integer")
+    provenance = dict(raw["provenance"]) if isinstance(raw.get("provenance"), dict) else {}
+    provenance.setdefault("produced_by", raw.get("produced_by"))
+    provenance.setdefault("model_family", raw.get("model_family"))
+    row = _route_row(raw, pilot, summary, source_path, provenance)
     return ExperimentImportResult(
         kind=ExperimentKind.ROUTE_PRESERVATION,
         schema=SCHEMA_ROUTE_PRESERVATION_V1,

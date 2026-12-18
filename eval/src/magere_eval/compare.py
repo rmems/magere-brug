@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from magere_eval.legacy_metrics import input_provenance
-from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, SCHEMA_MULTIBLOCK_V1
+from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, SCHEMA_ROUTE_PRESERVATION_V1
 from magere_eval.legacy_values import is_nonnegative_int
 from magere_eval.markdown import markdown_text
 from magere_eval.report_id import validate_run_id
@@ -168,13 +168,22 @@ def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]
     for row in rows:
         row["_input_report"] = identity
         row["input_provenance"] = input_provenance(raw)
-        if isinstance(provenance, dict) and row.get("schema") == SCHEMA_MULTIBLOCK_V1:
-            # Older normalized imports copied the issue into the ID even for distinct trials.
-            if provenance.get("experiment_id") is not None:
-                row["extra_experiment_id"] = provenance["experiment_id"]
-            if provenance.get("issue") is not None:
-                row["extra_issue"] = provenance["issue"]
+        if isinstance(provenance, dict):
+            _restore_identity(row, provenance)
     return rows
+
+
+def _restore_identity(row: dict[str, Any], provenance: dict[str, Any]) -> None:
+    # Older imports used the issue for multiblock IDs and a generated label for routing.
+    trial = provenance.get("experiment_id")
+    if row.get("schema") == SCHEMA_ROUTE_PRESERVATION_V1:
+        legacy_label = f"route-preservation-block{row.get('block_index')}-{row.get('arm')}"
+        if trial == legacy_label and "extra_experiment_id" not in row:
+            trial = None
+    if trial is not None:
+        row["extra_experiment_id"] = trial
+    if provenance.get("issue") is not None:
+        row["extra_issue"] = provenance["issue"]
 
 
 def load_experiment_rows(

@@ -20,6 +20,13 @@ SCHEMA_VERSION_KEYS = ("peira_import_schema", "schema_version")
 _PRERENAME_SCHEMA_VERSION_KEY = "combine_import_schema"
 
 
+def experiment_identity(provenance: dict[str, Any]) -> dict[str, Any]:
+    """Only declared IDs identify trials. An issue is a fallback for older inputs."""
+    issue = provenance.get("issue")
+    trial = provenance.get("experiment_id")
+    return {"experiment_id": trial if trial is not None else issue, "issue": issue}
+
+
 def is_supported_schema_version(version: object) -> bool:
     """JSON booleans are not version numbers, even though True equals 1."""
     return not isinstance(version, bool) and version in _SUPPORTED_SCHEMA_VERSIONS

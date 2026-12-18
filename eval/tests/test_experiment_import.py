@@ -230,6 +230,56 @@ def test_import_multiblock_arm_filter() -> None:
     assert all(r.arm == "expert_only" for r in result.rows)
 
 
+@pytest.mark.parametrize("block", [None, True, 1.9, -1, "1"])
+def test_route_block_must_be_a_nonnegative_integer(tmp_path: Path, block) -> None:
+    raw = json.loads((FIXTURES / "route_preservation.sample.json").read_bytes())
+    raw["pilot"]["block"] = block
+    path = tmp_path / "pilot.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ExperimentImportError, match="pilot.block"):
+        import_experiment(path)
+
+
+@pytest.mark.parametrize("normalized", [False, True])
+@pytest.mark.parametrize("field", ["experiment_id", "issue"])
+def test_route_comparison_rejects_conflicting_identity(tmp_path: Path, normalized, field) -> None:
+    from magere_eval.compare import CompareError, build_comparison, load_experiment_rows
+
+    paths = []
+    for arm in ("fp16_control", "expert_only"):
+        raw = json.loads((FIXTURES / "route_preservation.sample.json").read_bytes())
+        raw["pilot"]["mode"] = arm
+        raw["provenance"] = {"experiment_id": "trial", "issue": "same", field: arm}
+        path = tmp_path / f"{arm}.json"
+        path.write_text(json.dumps(raw))
+        if normalized:
+            payload = import_experiment(path).to_payload()
+            assert payload["provenance"][field] == arm
+            assert payload["results"][0][f"extra_{field}"] == arm
+            path.write_text(json.dumps(payload))
+        paths.append(path)
+    with pytest.raises(CompareError, match=field):
+        build_comparison(load_experiment_rows(paths))
+
+
+def test_legacy_route_arm_labels_are_not_trial_ids(tmp_path: Path) -> None:
+    from magere_eval.compare import build_comparison, load_experiment_rows
+
+    paths = []
+    for arm in ("fp16_control", "expert_only"):
+        payload = import_experiment(FIXTURES / "route_preservation.sample.json").to_payload()
+        assert "experiment_id" not in payload["provenance"]
+        payload["provenance"]["experiment_id"] = f"route-preservation-block0-{arm}"
+        row = payload["results"][0]
+        row["arm"] = arm
+        del row["extra_experiment_id"], row["extra_issue"]
+        path = tmp_path / f"{arm}.json"
+        path.write_text(json.dumps(payload))
+        paths.append(path)
+    paired = build_comparison(load_experiment_rows(paths))
+    assert paired.by_block[0]["delta_route_top1_agreement"] == 0
+
+
 def test_import_route_preservation() -> None:
     path = FIXTURES / "route_preservation.sample.json"
     result = import_experiment(path)

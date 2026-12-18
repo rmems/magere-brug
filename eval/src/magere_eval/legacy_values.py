@@ -21,6 +21,26 @@ def optional_int(value: Any) -> int | None:
         return None
 
 
+_SELECTION_KEYS = ("dataset", "split", "sample_ids")
+
+
+def sample_selection(error: type[ValueError], *records: dict[str, Any]) -> dict[str, Any]:
+    """Collect optional sample settings without letting a nested value mask a conflict."""
+    settings: dict[str, Any] = {}
+    for record in records:
+        for source in (record, record.get("context")):
+            if not isinstance(source, dict):
+                continue
+            for key in _SELECTION_KEYS:
+                value = source.get(key)
+                if value is None:
+                    continue
+                if key in settings and settings[key] != value:
+                    raise error(f"incompatible comparison context: {key}")
+                settings[key] = value
+    return settings
+
+
 def validate_pairing_context(
     data: dict[str, Any], error: type[ValueError], seed_key: str = "seed"
 ) -> None:

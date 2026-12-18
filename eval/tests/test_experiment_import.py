@@ -450,15 +450,25 @@ def _report_pair(tmp_path, schema=SCHEMA_MULTIBLOCK_V1):
     ("dataset", "piqa", "lambada"), ("split", "validation-a", "validation-b"),
     ("sample_ids", ["a", "b"], ["a", "c"]),
 ])
-@pytest.mark.parametrize("scope", ["row", "context", "run", "report"])
+@pytest.mark.parametrize("scope", ["row", "context", "run", "report", "multiblock_metrics", "route_preservation"])
 def test_cross_report_inputs_must_agree(tmp_path, field, a, b, scope):
     paths = _report_pair(tmp_path)
     for path, value in zip(paths, [a, b], strict=True):
-        payload = json.loads(path.read_bytes())
-        row = payload["results"][0]
-        scopes = {"row": row, "context": row.setdefault("context", {}),
-                  "run": payload["run"], "report": payload}
-        scopes[scope][field] = value
+        if scope in ("multiblock_metrics", "route_preservation"):
+            raw = json.loads((FIXTURES / f"{scope}.sample.json").read_bytes())
+            if "pilot" in raw:
+                raw["pilot"]["mode"] = path.stem
+                raw[field] = value
+            else:
+                raw.update(model_family="toy", context={field: value})
+            path.write_text(json.dumps(raw))
+            payload = import_experiment(path, arms=(path.stem,)).to_payload()
+        else:
+            payload = json.loads(path.read_bytes())
+            row = payload["results"][0]
+            scopes = {"row": row, "context": row.setdefault("context", {}),
+                      "run": payload["run"], "report": payload}
+            scopes[scope][field] = value
         path.write_text(json.dumps(payload))
     with pytest.raises(CompareError, match=field):
         build_comparison(load_experiment_rows(paths))

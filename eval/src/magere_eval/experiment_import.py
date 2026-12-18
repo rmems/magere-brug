@@ -24,7 +24,7 @@ from magere_eval.legacy_schema import (
     declared_schema_version, experiment_identity, is_supported_schema_version,
 )
 from magere_eval.legacy_values import (
-    is_nonnegative_int, multiblock_layout, optional_int, validate_pairing_context,
+    is_nonnegative_int, multiblock_layout, optional_int, sample_selection, validate_pairing_context,
 )
 from magere_eval.report_id import validate_run_id
 
@@ -109,6 +109,7 @@ class ExperimentImportResult:
     blocks: list[int] | None = None
     arms: tuple[str, ...] = ()
     certification: dict[str, Any] | None = None
+    selection: dict[str, Any] = field(default_factory=dict)
 
     def _route_metadata(self) -> dict[str, Any]:
         if self.kind is not ExperimentKind.ROUTE_PRESERVATION:
@@ -126,6 +127,7 @@ class ExperimentImportResult:
         trial = self.provenance.get("experiment_id")
         return {
             "run": {
+                **self.selection,
                 "run_id": rid,
                 "run_name": f"experiment-import-{self.kind.value}",
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -422,6 +424,7 @@ def import_multiblock_metrics(
         )
     return ExperimentImportResult(
         kind=ExperimentKind.MULTIBLOCK,
+        selection=sample_selection(ExperimentImportError, raw, chain),
         schema=SCHEMA_MULTIBLOCK_V1,
         blocks=blocks,
         arms=arms,
@@ -504,7 +507,7 @@ def import_route_preservation(
         rows=[row],
         provenance=provenance,
         certification=raw.get("certification"),
-        decision=None,
+        selection=sample_selection(ExperimentImportError, raw, pilot),
     )
 
 
@@ -571,7 +574,7 @@ def write_import_reports(
         written["json"] = _write_json_report(output_dir, rid, payload)
     if "csv" in formats:
         origin = input_provenance(payload)
-        rows = [dict(row, input_provenance=origin) for row in payload["results"]]
+        rows = [dict(row, input_provenance=origin, **result.selection) for row in payload["results"]]
         written["csv"] = _write_csv_report(output_dir, rid, rows)
     if not written:
         raise ExperimentImportError("no report formats selected")

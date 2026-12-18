@@ -14,7 +14,7 @@ from typing import Any
 from magere_eval.jsonio import write_text
 from magere_eval.legacy_metrics import input_provenance
 from magere_eval.legacy_schema import EXPERIMENT_SCHEMAS, require_matching_experiment_id, restore_identity
-from magere_eval.legacy_values import is_nonnegative_int, validate_pairing_context
+from magere_eval.legacy_values import is_nonnegative_int, sample_selection, validate_pairing_context
 from magere_eval.markdown import markdown_text
 from magere_eval.report_id import validate_run_id
 from magere_eval.experiment_import import (
@@ -140,10 +140,12 @@ def _rows_from_experiment_import_report(path: Path, raw: dict[str, Any]) -> list
     if not isinstance(run, dict):
         raise CompareError(f"experiment run must be an object: {path}")
     schema = _checked_schema(path, run)
+    settings = sample_selection(CompareError, raw, run)
     rows = []
     for item in results:
         if isinstance(item, dict):
             row = _normalize_pack_provenance(dict(item))
+            row.update(sample_selection(CompareError, settings, row))
             row.setdefault("source_path", str(path))
             row["schema"] = _checked_schema(path, row, schema)
             rows.append(row)
@@ -159,41 +161,18 @@ def _rows_from_experiment(
         imported = normalize_experiment(raw, str(path), arms or ("expert_only", "fp16_control"))
     except ExperimentImportError as exc:
         raise CompareError(f"import failed for {path}: {exc}") from exc
-    return [row.to_report_row() for row in imported.rows]
-
-
-_SELECTION_KEYS = ("dataset", "split", "sample_ids")
-
-
-def _selection(*records: dict[str, Any]) -> dict[str, Any]:
-    """Collect optional sample settings without letting a nested value mask a conflict."""
-    settings: dict[str, Any] = {}
-    for record in records:
-        for source in (record, record.get("context")):
-            if not isinstance(source, dict):
-                continue
-            for key in _SELECTION_KEYS:
-                value = source.get(key)
-                if value is None:
-                    continue
-                if key in settings and settings[key] != value:
-                    raise CompareError(f"incompatible comparison context: {key}")
-                settings[key] = value
-    return settings
+    return [dict(row.to_report_row(), **imported.selection) for row in imported.rows]
 
 
 def _input_rows(path: Path, arms: tuple[str, ...] | None) -> list[dict[str, Any]]:
     raw = _load_json_object(path)
     if isinstance(raw.get("results"), list):
         rows = _rows_from_experiment_import_report(path, raw)
-        settings = _selection(raw, raw.get("run", {}))
     else:
         rows = _rows_from_experiment(path, raw, arms)
-        settings = _selection(raw)
     identity = str(path.resolve())
     provenance = raw.get("provenance")
     for row in rows:
-        row.update(_selection(settings, row))
         row["input_report"] = identity
         row["input_provenance"] = input_provenance(raw)
         if isinstance(provenance, dict):
@@ -371,7 +350,7 @@ def _require_matching_context(
     require_matching_experiment_id(block, base, treat, CompareError)
     if any(base.get(k) != treat.get(k) for k in ("source_path", "input_report")):
         _require_independent_context(block, base, context_keys)
-    return _selection(base, treat)
+    return sample_selection(CompareError, base, treat)
 
 
 def _require_independent_context(

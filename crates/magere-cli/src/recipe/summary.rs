@@ -36,9 +36,6 @@ fn append_inputs(recipe: &Recipe, out: &mut String) {
     if let Some(source_format) = &inputs.source_format {
         out.push_str(&format!("Source Format: {source_format}\n"));
     }
-    if let Some(goz1_ref) = &inputs.goz1_ref {
-        out.push_str(&format!("GOZ1 Ref: {goz1_ref}\n"));
-    }
 }
 
 fn append_outputs(recipe: &Recipe, outputs: &RecipeOutputs, out: &mut String) {
@@ -53,9 +50,6 @@ fn append_outputs(recipe: &Recipe, outputs: &RecipeOutputs, out: &mut String) {
     }
     if let Some(output_dir) = &outputs.output_dir {
         out.push_str(&format!("Output Dir: {output_dir}\n"));
-    }
-    if let Some(version) = outputs.goz1_version {
-        out.push_str(&format!("GOZ1 Version: {version}\n"));
     }
     if let Some(algorithm) = &outputs.checksum_algorithm {
         out.push_str(&format!("Checksum Algorithm: {algorithm}\n"));

@@ -7,10 +7,10 @@ __pycache__/
 venv/
 *.egg-info/
 
-# Generated GOZ1 packs from `magere pack-goz1` (see configs/recipes/ternary-pack-example.json)
+# Local registry, model artifacts and evaluation outputs
+/manifests/examples/models/
+artifacts/*
+!artifacts/.gitkeep
+!artifacts/packs/
 artifacts/packs/*
 !artifacts/packs/.gitkeep
-artifacts/saaq/
-artifacts/registry.json
-artifacts/manifests/
-artifacts/handoff/

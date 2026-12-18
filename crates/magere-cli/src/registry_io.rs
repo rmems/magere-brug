@@ -1,6 +1,6 @@
 //! Shared registry lock and atomic persistence.
 //!
-//! `magere register`, `magere recipe apply`, and `magere pack-goz1` all
+//! Both `magere register` and `magere recipe apply`
 //! read-modify-write the same registry file. They take this exclusive lock for
 //! the whole update so one command cannot replace a snapshot that missed the
 //! other's entry.
@@ -114,19 +114,6 @@ pub(crate) fn registry_identity(registry_file: &Path) -> PathBuf {
     canonicalize_parent(&resolved).unwrap_or_else(|| registry_file.to_path_buf())
 }
 
-/// Every directory entry in `path`'s final-component symlink chain, starting
-/// with `path` itself when it is a link. Collision checks protect only the
-/// spelled path and the resolved destination; an output landing on an
-/// intermediate link would replace it and leave the registry resolving to
-/// artifact bytes.
-pub(crate) fn symlink_chain_entries(path: &Path) -> Vec<PathBuf> {
-    let mut chain = symlink_chain(path);
-    // The last hop is the resolved destination (or the hop-cap give-up),
-    // not a confirmed link; every earlier hop is a symlink entry.
-    chain.pop();
-    chain
-}
-
 /// Follow a final-component symlink (and short chains) so a write through an
 /// alias lands on the real file instead of replacing the link.
 fn follow_final_symlink(path: &Path) -> PathBuf {
@@ -164,7 +151,7 @@ fn symlink_target(path: &Path) -> Option<PathBuf> {
     })
 }
 
-fn canonicalize_parent(path: &Path) -> Option<PathBuf> {
+pub(crate) fn canonicalize_parent(path: &Path) -> Option<PathBuf> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())?;
@@ -265,13 +252,6 @@ fn lock_path(registry_file: &Path) -> PathBuf {
     let mut path = registry_file.as_os_str().to_os_string();
     path.push(".lock");
     PathBuf::from(path)
-}
-
-/// The lock file `RegistryLock::acquire` would take for `registry_file`,
-/// resolved through the same identity rules — for callers that must prove two
-/// paths do not share a lock before acquiring either.
-pub(crate) fn registry_lock_path(registry_file: &Path) -> PathBuf {
-    lock_path(&registry_identity(registry_file))
 }
 
 fn ensure_lock_parent(path: &Path) -> Result<(), String> {

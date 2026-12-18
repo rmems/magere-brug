@@ -1,11 +1,9 @@
 mod atomic_write;
 mod checksum;
 mod manifest;
-mod pack;
 mod recipe;
 mod registry;
 mod registry_io;
-mod saaq;
 
 use clap::{Parser, Subcommand};
 use manifest::Manifest;
@@ -13,7 +11,7 @@ use std::path::Path;
 
 #[derive(Parser)]
 #[command(name = "magere")]
-#[command(about = "magere-brug model quantization manifest CLI", long_about = None)]
+#[command(about = "magere-brug quantization evaluation CLI", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -21,7 +19,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Validate a manifest against the JSON schema
+    /// Check the required fields and supported formats in a model manifest
     Validate {
         /// Path to manifest JSON file
         #[arg(value_name = "FILE")]
@@ -52,30 +50,6 @@ enum Commands {
         /// Expected SHA256 checksum
         #[arg(value_name = "SHA256")]
         checksum: String,
-    },
-    /// Run a ternary_pack/goz1_pack recipe: write a GOZ1 pack, emit its manifest, register it
-    PackGoz1 {
-        /// Path to pack recipe JSON file
-        #[arg(value_name = "RECIPE")]
-        recipe: std::path::PathBuf,
-
-        /// Path to save registry (optional)
-        #[arg(short, long)]
-        registry: Option<std::path::PathBuf>,
-
-        /// Override the recipe's outputs.output_dir
-        #[arg(short, long)]
-        output_dir: Option<std::path::PathBuf>,
-    },
-    /// Run a recipe-driven SAAQ validation pass (CPU-only, deterministic)
-    RunSaaq {
-        /// Path to SAAQ recipe JSON file
-        #[arg(value_name = "RECIPE")]
-        recipe: std::path::PathBuf,
-
-        /// Output directory for the run (overrides the recipe's outputs.output_dir)
-        #[arg(long, value_name = "PATH")]
-        output_dir: Option<std::path::PathBuf>,
     },
     /// Work with pipeline recipes (configs/recipes/*.json)
     Recipe {
@@ -118,26 +92,6 @@ fn main() {
                 std::process::exit(1);
             }
         },
-        Commands::PackGoz1 {
-            recipe,
-            registry,
-            output_dir,
-        } => match pack::pack_goz1_command(&recipe, registry.as_deref(), output_dir.as_deref()) {
-            Ok(msg) => print!("{}", msg),
-            Err(e) => {
-                eprintln!("Error: {}", e);
-                std::process::exit(1);
-            }
-        },
-        Commands::RunSaaq { recipe, output_dir } => {
-            match saaq::run_saaq_command(&recipe, output_dir.as_deref()) {
-                Ok(msg) => println!("{}", msg),
-                Err(e) => {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                }
-            }
-        }
         Commands::Recipe { command } => match recipe::run(command) {
             Ok(msg) => println!("{}", msg),
             Err(e) => {
@@ -238,10 +192,6 @@ fn inspect_command(path: &Path) -> Result<String, String> {
         }
     }
 
-    // Printed last and deliberately: `pack-goz1` records its skeleton caveat here, and
-    // without it the fields above ("goz1", a real path, "ternary", "2 bits") read as a
-    // finished 2-bit pack, with `planned` actively contradicted by a file existing at the
-    // printed path.
     if let Some(description) = &manifest.metadata.description {
         output.push_str(&format!("\nDescription:\n  {}\n", description));
     }
@@ -299,79 +249,12 @@ mod tests {
     }
 
     #[test]
-    fn test_cli_parser_pack_goz1() {
-        let args = vec![
-            "magere",
-            "pack-goz1",
-            "/path/to/recipe.json",
-            "--registry",
-            "/path/to/registry.json",
-            "--output-dir",
-            "/packs/out",
-        ];
-        let cli = Cli::try_parse_from(args).expect("pack-goz1 args parse");
-        match cli.command {
-            Commands::PackGoz1 {
-                recipe,
-                registry,
-                output_dir,
-            } => {
-                assert_eq!(recipe, Path::new("/path/to/recipe.json"));
-                assert_eq!(
-                    registry.as_deref(),
-                    Some(Path::new("/path/to/registry.json"))
-                );
-                assert_eq!(output_dir.as_deref(), Some(Path::new("/packs/out")));
-            }
-            _ => panic!("expected PackGoz1"),
-        }
-    }
-
-    #[test]
-    fn test_cli_parser_pack_goz1_requires_recipe() {
-        let cli = Cli::try_parse_from(vec!["magere", "pack-goz1"]);
-        assert!(cli.is_err());
-    }
-
-    /// `pack-goz1` records its skeleton caveat in `metadata.description`; if `inspect` drops
-    /// it, the remaining fields read as a finished 2-bit ternary pack.
-    #[test]
     fn inspect_surfaces_the_manifest_description() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let recipe_path = std::path::PathBuf::from("configs/recipes/ternary-pack-example.json");
-        if !recipe_path.exists() {
-            return; // not run from the repository root
-        }
-        let outcome = pack::run_pack_recipe(
-            &recipe_path,
-            Some(&dir.path().join("registry.json")),
-            Some(dir.path()),
-        )
-        .expect("pack run");
-
-        let rendered = inspect_command(&outcome.manifest_path).expect("inspect");
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../manifests/examples/olmoe-1b-7b-instruct.json");
+        let rendered = inspect_command(&manifest).expect("inspect");
+        assert!(rendered.contains("OLMoE"));
         assert!(rendered.contains("Description:"), "{}", rendered);
-        assert!(rendered.contains("SKELETON PACK"), "{}", rendered);
-    }
-
-    #[test]
-    fn test_cli_parser_run_saaq() {
-        let args = vec![
-            "magere",
-            "run-saaq",
-            "/path/to/recipe.json",
-            "--output-dir",
-            "/path/to/run",
-        ];
-        let cli = Cli::try_parse_from(args);
-        assert!(cli.is_ok());
-    }
-
-    #[test]
-    fn test_cli_parser_run_saaq_without_output_dir() {
-        let args = vec!["magere", "run-saaq", "/path/to/recipe.json"];
-        let cli = Cli::try_parse_from(args);
-        assert!(cli.is_ok());
     }
 
     #[test]

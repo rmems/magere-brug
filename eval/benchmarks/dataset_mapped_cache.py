@@ -1,0 +1,522 @@
+"""Mapped Hugging Face fetch plus a validated sidecar JSONL cache."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from benchmarks.dataset_cache_models import CacheValidationError
+from benchmarks.dataset_hf_pin import (
+    HUB_TRANSPORT_ERRORS,
+    dataset_source_uri,
+    is_commit_sha,
+    prepared_cache_dir,
+    resolve_dataset_revision,
+    validate_dataset_repo,
+)
+from benchmarks.dataset_jsonl import (
+    apply_max_samples,
+    require_canonical_record,
+    row_as_dict,
+)
+from benchmarks.dataset_types import DatasetRecord, DatasetSpec, TaskKind
+from benchmarks.dataset_validation import validate_record, validate_sample_count
+from magere_eval.jsonio import atomic_writer, staged_file
+
+try:
+    from datasets import load_dataset as hf_load_dataset
+except ImportError:
+    hf_load_dataset = None
+
+# v4 records the validation task so cached rows retain their task contract.
+NORMALIZED_CACHE_SCHEMA = "peira.normalized_hf_cache.v4"
+#: Schema written before the combine-for-AI -> peira rename. It is probed only
+#: to fail loudly: a pre-rename cache pair is never read as valid v4 data.
+_PRE_RENAME_CACHE_SCHEMA = "combine.normalized_hf_cache.v4"
+RowMapper = Callable[[dict[str, Any]], DatasetRecord | None]
+CacheHit = tuple[list[DatasetRecord], dict[str, Any]]
+CachedRows = tuple[list[DatasetRecord], dict[str, Any]]
+
+
+class HubUnavailableError(RuntimeError):
+    """The requested Hub snapshot could not be reached or loaded."""
+
+
+@dataclass(frozen=True)
+class MappedHfSpec:
+    name: str
+    hf_id: str
+    hf_subset: str | None
+    split: str
+    revision: str | None = None
+    max_samples: int | None = None
+    cache_dir: Path | None = None
+    mapper_version: str = "1"
+    task: TaskKind = TaskKind.GENERIC
+    mapper_name: str | None = None
+    min_samples: int = 0
+
+
+def write_normalized_jsonl(path: Path, records: list[DatasetRecord]) -> None:
+    with atomic_writer(path, binary=True) as handle:
+        _write_records(handle, records)
+
+
+def _write_records(handle: BinaryIO, records: list[DatasetRecord]) -> str:
+    digest = hashlib.sha256()
+    for record in records:
+        line = (json.dumps(record.to_payload(), ensure_ascii=False) + "\n").encode("utf-8")
+        handle.write(line)
+        digest.update(line)
+    return digest.hexdigest()
+
+
+def cache_key_digest(
+    spec: MappedHfSpec, schema: str = NORMALIZED_CACHE_SCHEMA
+) -> str:
+    parts = [
+        schema, spec.hf_id, spec.hf_subset, spec.split, spec.revision,
+        spec.mapper_version, spec.task.value,
+    ]
+    if spec.mapper_name is not None and schema != _PRE_RENAME_CACHE_SCHEMA:
+        parts.append(spec.mapper_name)
+    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
+
+
+def normalized_cache_path(spec: MappedHfSpec) -> Path:
+    return _normalized_path_for(spec, NORMALIZED_CACHE_SCHEMA)
+
+
+def _normalized_path_for(spec: MappedHfSpec, schema: str) -> Path:
+    digest = cache_key_digest(spec, schema)
+    cache_dir = _require_cache_dir(spec)
+    split = digest if "[" in spec.split or "+" in spec.split else spec.split
+    if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", value) for value in (spec.name, split)):
+        raise ValueError("invalid mapped cache name or split")
+    directory = cache_dir / "normalized" / spec.name / split
+    if not directory.resolve().is_relative_to(cache_dir.resolve()):
+        raise ValueError("mapped cache directory escapes its root")
+    return directory / f"{digest}.jsonl"
+
+
+def cache_sidecar_path(jsonl_path: Path) -> Path:
+    return jsonl_path.with_suffix(".meta.json")
+
+
+def jsonl_content_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_cache_sidecar(
+    jsonl_path: Path,
+    spec: MappedHfSpec,
+    row_count: int,
+    resolved_revision: str | None,
+) -> None:
+    payload = _sidecar_payload(jsonl_content_digest(jsonl_path), spec, row_count, resolved_revision)
+    with atomic_writer(cache_sidecar_path(jsonl_path)) as handle:
+        json.dump(payload, handle, sort_keys=True)
+
+
+def read_validated_cache(
+    jsonl_path: Path, spec: MappedHfSpec
+) -> list[DatasetRecord] | None:
+    loaded = _read_matching_cache(jsonl_path, spec)
+    if loaded is None:
+        return None
+    records, _sidecar = loaded
+    return apply_max_samples(records, spec.max_samples)
+
+
+def records_from_hf(
+    spec: MappedHfSpec,
+    map_row: RowMapper,
+    *,
+    allow_fetch: bool = True,
+    refresh: bool = False,
+) -> CacheHit:
+    _require_fetch_spec(spec)
+    path = normalized_cache_path(spec)
+    cached = _fresh_hit(path, spec, None)
+    if cached is not None and (not refresh or not allow_fetch):
+        return cached
+    if not allow_fetch:
+        raise _cache_miss_error(spec)
+    remote = _online_commit(spec, allow_fetch)
+    try:
+        return _fetch_mapped_from_hf(path, spec, map_row, remote, refresh=refresh)
+    except (ImportError, HubUnavailableError) as exc:
+        if cached is not None:
+            cached[1]["stale"] = True
+            return cached
+        legacy = _pre_rename_cache_pair(spec)
+        if legacy is not None:
+            raise _incompatible_cache_error(spec, legacy) from exc
+        raise
+
+
+def _cache_miss_error(spec: MappedHfSpec) -> Exception:
+    legacy = _pre_rename_cache_pair(spec)
+    if legacy is not None:
+        return _incompatible_cache_error(spec, legacy)
+    return HubUnavailableError(f"offline cache miss for Hugging Face dataset {spec.hf_id}")
+
+
+def _pre_rename_cache_pair(spec: MappedHfSpec) -> Path | None:
+    """A cache pair written under the pre-rename schema, if one exists.
+
+    The schema string feeds the cache-key digest, so an upgraded harness would
+    otherwise report an ordinary miss and let callers substitute bundled
+    fixtures for rows the user already cached.
+    """
+    path = _normalized_path_for(spec, _PRE_RENAME_CACHE_SCHEMA)
+    if path.exists() or cache_sidecar_path(path).exists():
+        return path
+    return None
+
+
+def _incompatible_cache_error(spec: MappedHfSpec, legacy: Path) -> CacheValidationError:
+    return CacheValidationError(
+        f"{spec.name}: cached rows for {spec.hf_id} exist only under the "
+        f"pre-rename schema {_PRE_RENAME_CACHE_SCHEMA!r} at {legacy}; they are "
+        f"not read as {NORMALIZED_CACHE_SCHEMA!r} data. Re-run once with "
+        "fetching enabled to rebuild the cache instead of scoring bundled "
+        "fixtures",
+        path=legacy,
+        reason="pre-rename-cache-schema",
+    )
+
+
+def _sidecar_payload(
+    digest: str,
+    spec: MappedHfSpec,
+    row_count: int,
+    resolved_revision: str | None,
+) -> dict[str, Any]:
+    payload = _identity_fields(spec)
+    payload["content_sha256"] = digest
+    payload["row_count"] = row_count
+    payload["resolved_revision"] = resolved_revision
+    payload["source_uri"] = _source_uri(spec, resolved_revision)
+    return payload
+
+
+def _identity_fields(spec: MappedHfSpec) -> dict[str, Any]:
+    return {
+        "schema": NORMALIZED_CACHE_SCHEMA,
+        "name": spec.name,
+        "hf_id": spec.hf_id,
+        "hf_subset": spec.hf_subset,
+        "split": spec.split,
+        "revision": spec.revision,
+        "mapper_name": spec.mapper_name,
+        "mapper_version": spec.mapper_version,
+        "task": spec.task.value,
+        "digest": cache_key_digest(spec),
+    }
+
+
+def _sidecar_matches(
+    sidecar: dict[str, Any], spec: MappedHfSpec, row_count: int
+) -> bool:
+    expected = _identity_fields(spec)
+    expected["row_count"] = row_count
+    return all(sidecar.get(field) == value for field, value in expected.items())
+
+
+def _read_sidecar(path: Path) -> dict[str, Any] | None:
+    try:
+        sidecar = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(sidecar, dict):
+        return sidecar
+    return None
+
+
+def _load_sidecar(jsonl_path: Path) -> dict[str, Any] | None:
+    sidecar_path = cache_sidecar_path(jsonl_path)
+    if not sidecar_path.is_file() or sidecar_path.is_symlink():
+        return None
+    return _read_sidecar(sidecar_path)
+
+
+def _read_matching_cache(jsonl_path: Path, spec: MappedHfSpec) -> CachedRows | None:
+    try:
+        return _pair_if_valid(jsonl_path, spec)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _generation_path(path: Path, sidecar: dict[str, Any]) -> Path:
+    if not sidecar.get("content_addressed"):
+        return path  # Pre-existing cache pair.
+    digest = sidecar.get("content_sha256")
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+        raise ValueError("invalid mapped cache digest")
+    return path.with_suffix(f".{digest}.jsonl")
+
+
+def _matches_pin(sidecar: dict[str, Any], spec: MappedHfSpec) -> bool:
+    revision = sidecar.get("resolved_revision")
+    if not isinstance(revision, str) or not is_commit_sha(revision):
+        return False
+    return not is_commit_sha(spec.revision) or revision == spec.revision
+
+
+def _pair_if_valid(jsonl_path: Path, spec: MappedHfSpec) -> CachedRows | None:
+    sidecar = _load_sidecar(jsonl_path)
+    if sidecar is None:
+        return None
+    if not _matches_pin(sidecar, spec):
+        return None
+    path = _generation_path(jsonl_path, sidecar)
+    if path.is_symlink() or not path.is_file():
+        return None
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sidecar.get("content_sha256"):
+        return None
+    records = _validated_rows(data, spec)
+    return (records, sidecar) if _sidecar_matches(sidecar, spec, len(records)) else None
+
+
+def _validated_rows(data: bytes, spec: MappedHfSpec) -> list[DatasetRecord]:
+    records = []
+    for index, line in enumerate(data.splitlines()):
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("invalid cached row")
+        record = require_canonical_record(row)
+        validate_record(record, spec.task, f"{spec.name} cached record {index}")
+        records.append(record)
+    return records
+
+
+def _require_cache_dir(spec: MappedHfSpec) -> Path:
+    if spec.cache_dir is None:
+        raise ValueError(f"hf dataset '{spec.name}' is missing cache_dir")
+    return spec.cache_dir
+
+
+def _require_fetch_spec(spec: MappedHfSpec) -> None:
+    if not spec.hf_id:
+        raise ValueError(f"hf dataset '{spec.name}' is missing hf_id")
+    validate_dataset_repo(spec.hf_id)
+    if spec.max_samples is not None and spec.max_samples < 0:
+        raise ValueError("max_samples must be non-negative")
+    _require_cache_dir(spec)
+
+
+def _source_uri(spec: MappedHfSpec, resolved_revision: str | None) -> str:
+    revision = resolved_revision or spec.revision or "main"
+    return dataset_source_uri(spec.hf_id, spec.hf_subset, revision)
+
+
+def _hub_metadata(
+    spec: MappedHfSpec, source: str, resolved_revision: str | None
+) -> dict[str, Any]:
+    return {
+        "source": source,
+        "hf_id": spec.hf_id,
+        "hf_subset": spec.hf_subset,
+        "split": spec.split,
+        "revision": spec.revision,
+        "resolved_revision": resolved_revision,
+        "source_uri": _source_uri(spec, resolved_revision),
+        "cache_key_digest": cache_key_digest(spec),
+    }
+
+
+def _hit_metadata(
+    path: Path, spec: MappedHfSpec, sidecar: dict[str, Any]
+) -> dict[str, Any]:
+    resolved = sidecar.get("resolved_revision")
+    if not isinstance(resolved, str):
+        resolved = None
+    metadata = _hub_metadata(spec, "hf_cache", resolved)
+    metadata["path"] = str(_generation_path(path, sidecar))
+    stored_uri = sidecar.get("source_uri")
+    if isinstance(stored_uri, str) and stored_uri:
+        metadata["source_uri"] = stored_uri
+    return metadata
+
+
+def _remote_commit(spec: MappedHfSpec) -> str | None:
+    """Current Hub commit for a movable revision.
+
+    Return None only for missing Hub support or a transport failure.
+    """
+    probe = DatasetSpec(
+        name=spec.name,
+        hf_id=spec.hf_id,
+        hf_subset=spec.hf_subset,
+        split=spec.split,
+        revision=spec.revision,
+    )
+    try:
+        return resolve_dataset_revision(probe)
+    except (ImportError, ConnectionError, TimeoutError):
+        return None
+
+
+def _online_commit(spec: MappedHfSpec, allow_fetch: bool) -> str | None:
+    if not allow_fetch or is_commit_sha(spec.revision):
+        return None
+    return _remote_commit(spec)
+
+
+def _cache_is_fresh(metadata: dict[str, Any], remote: str | None) -> bool:
+    if remote is None:
+        return True
+    return metadata.get("resolved_revision") == remote
+
+
+def _fresh_hit(
+    path: Path, spec: MappedHfSpec, remote: str | None
+) -> CacheHit | None:
+    loaded = _read_matching_cache(path, spec)
+    if loaded is None:
+        return None
+    records, sidecar = loaded
+    metadata = _hit_metadata(path, spec, sidecar)
+    if not _cache_is_fresh(metadata, remote):
+        return None
+    return apply_max_samples(records, spec.max_samples), metadata
+
+
+def _require_hf_loader() -> Callable[..., Any]:
+    if hf_load_dataset is None:
+        raise ImportError(
+            "datasets is required for Hugging Face sources; "
+            "run with `uv run --frozen --extra hub` from eval/"
+        )
+    return hf_load_dataset
+
+
+def _load_hf_rows(spec: MappedHfSpec, revision: str | None) -> Iterable[Any]:
+    loader = _require_hf_loader()
+    if not is_commit_sha(revision):
+        raise ValueError("prepared Hub rows require a pinned commit")
+    hf_cache = prepared_cache_dir(_require_cache_dir(spec), spec.hf_id, spec.hf_subset, revision)
+    hf_cache.mkdir(parents=True, exist_ok=True)
+    kwargs: dict[str, Any] = {"split": spec.split, "cache_dir": str(hf_cache)}
+    if revision is not None:
+        kwargs["revision"] = revision
+    try:
+        return _call_hf_loader(loader, spec, kwargs)
+    except HUB_TRANSPORT_ERRORS as exc:
+        raise HubUnavailableError(
+            f"failed to load Hugging Face dataset {spec.hf_id}: {exc}"
+        ) from exc
+
+
+def _call_hf_loader(
+    loader: Callable[..., Any], spec: MappedHfSpec, kwargs: dict[str, Any]
+) -> Iterable[Any]:
+    validate_dataset_repo(spec.hf_id)
+    if spec.hf_subset:
+        return loader(f"hf://datasets/{spec.hf_id}", spec.hf_subset, **kwargs)
+    return loader(f"hf://datasets/{spec.hf_id}", **kwargs)
+
+
+def _map_hf_split(
+    spec: MappedHfSpec, map_row: RowMapper, revision: str | None
+) -> tuple[list[DatasetRecord], int]:
+    mapped: list[DatasetRecord] = []
+    skipped = 0
+    for row in _load_hf_rows(spec, revision):
+        record = map_row(row_as_dict(row))
+        if record is None:
+            skipped += 1
+            continue
+        validate_record(record, spec.task, f"{spec.name} mapped record {len(mapped)}")
+        mapped.append(record)
+    return mapped, skipped
+
+
+def _persist_mapped_cache(
+    path: Path,
+    records: list[DatasetRecord],
+    spec: MappedHfSpec,
+    resolved_revision: str,
+) -> Path:
+    # Publish the pointer last. Concurrent readers keep their immutable rows.
+    with staged_file(path.parent, binary=True) as rows:
+        digest = _write_records(rows, records)
+        rows.close()
+        payload = _sidecar_payload(digest, spec, len(records), resolved_revision)
+        payload["content_addressed"] = True
+        generation = _generation_path(path, payload)
+        with atomic_writer(cache_sidecar_path(path)) as metadata:
+            json.dump(payload, metadata, sort_keys=True)
+            os.replace(rows.name, generation)
+    return generation
+
+
+def _stored_revision(revision: str | None) -> str | None:
+    if is_commit_sha(revision):
+        return revision
+    return None
+
+
+def _same_commit_winner(
+    path: Path, spec: MappedHfSpec, resolved: str | None
+) -> CacheHit | None:
+    loaded = _winner_rows(path, spec, resolved)
+    if loaded is None:
+        return None
+    records, sidecar = loaded
+    metadata = _hit_metadata(path, spec, sidecar)
+    return apply_max_samples(records, spec.max_samples), metadata
+
+
+def _winner_rows(
+    path: Path, spec: MappedHfSpec, resolved: str | None
+) -> CachedRows | None:
+    pinned = _stored_revision(resolved)
+    if pinned is None:
+        return None
+    loaded = _read_matching_cache(path, spec)
+    if loaded is None or loaded[1].get("resolved_revision") != pinned:
+        return None
+    return loaded
+
+
+def _fetch_metadata(
+    path: Path, spec: MappedHfSpec, resolved: str | None, skipped: int
+) -> dict[str, Any]:
+    metadata = _hub_metadata(spec, "hf", _stored_revision(resolved))
+    metadata["skipped"] = skipped
+    metadata["cached_path"] = str(path)
+    return metadata
+
+
+def _fetch_mapped_from_hf(
+    path: Path,
+    spec: MappedHfSpec,
+    map_row: RowMapper,
+    remote: str | None,
+    *,
+    refresh: bool,
+) -> CacheHit:
+    if not refresh:
+        hit = _fresh_hit(path, spec, remote)
+        if hit is not None:
+            return hit
+    revision = remote if remote is not None else spec.revision
+    if not is_commit_sha(revision):
+        raise HubUnavailableError(f"cannot resolve dataset commit for {spec.hf_id}")
+    mapped, skipped = _map_hf_split(spec, map_row, revision)
+    validate_sample_count(spec.name, len(mapped), spec.min_samples, spec.max_samples)
+    winner = None if refresh else _same_commit_winner(path, spec, revision)
+    if winner is not None:
+        return winner
+    path = _persist_mapped_cache(path, mapped, spec, revision)
+    records = apply_max_samples(mapped, spec.max_samples)
+    return records, _fetch_metadata(path, spec, revision, skipped)

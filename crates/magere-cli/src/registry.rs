@@ -3,9 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Producer recorded on entries written by `magere pack-goz1`.
-pub const PACK_GOZ1_PRODUCER: &str = "pack-goz1";
-
 /// Artifact Registry - tracks all registered models and their manifests
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArtifactRegistry {
@@ -23,11 +20,6 @@ pub struct RegistryEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     /// Absolute path of the registered manifest file.
-    ///
-    /// Used by `pack-goz1` when `inputs.source_manifest` is a registry slug or
-    /// `manifest_id` rather than a filesystem path. Relative paths are
-    /// canonicalized at registration so a later lookup does not depend on the
-    /// caller's working directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_path: Option<PathBuf>,
     /// Command that wrote this entry, when this CLI recorded one.
@@ -37,26 +29,8 @@ pub struct RegistryEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generated_status: Option<String>,
     /// Recipe id recorded when a command wrote the entry.
-    ///
-    /// Replay identity is the manifest id, `producer`, and `generated_status ==
-    /// "planned"`. This field is lineage, not part of that check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipe_id: Option<String>,
-}
-
-/// How `admit_pack` says this slug may be written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PackAdmission {
-    Insert,
-    ReplaceOwnPlanned,
-}
-
-/// Provenance stored with a pack-goz1 registry entry.
-pub struct ProducedRegistration<'a> {
-    pub manifest_path: &'a Path,
-    pub producer: &'a str,
-    pub generated_status: Option<&'a str>,
-    pub recipe_id: Option<&'a str>,
 }
 
 impl ArtifactRegistry {
@@ -65,54 +39,6 @@ impl ArtifactRegistry {
         ArtifactRegistry {
             version: 1,
             models: HashMap::new(),
-        }
-    }
-
-    /// Register a model and remember the manifest file that described it.
-    pub fn register_at(
-        &mut self,
-        manifest: &Manifest,
-        manifest_path: Option<&Path>,
-    ) -> Result<(), String> {
-        self.insert_entry(manifest, manifest_path, None)
-    }
-
-    /// Decide whether a pack may take `slug`, before any pack bytes are written.
-    ///
-    /// A replay replaces the entry only when it was written by `pack-goz1`,
-    /// carries the same manifest id, and is still a planned skeleton.
-    ///
-    /// When `will_register` is false the registry is never written, so slug and
-    /// manifest-id ownership do not apply — the caller still has to clear the
-    /// output-path collision checks, which treat an existing same-slug entry as
-    /// foreign in that case.
-    pub fn admit_pack(
-        &self,
-        slug: &str,
-        manifest_id: &str,
-        will_register: bool,
-    ) -> Result<PackAdmission, String> {
-        if will_register && let Some(owner) = self.conflicting_manifest_owner(manifest_id, slug) {
-            return Err(format!(
-                "outputs.manifest_id '{manifest_id}' is already registered to slug '{}'",
-                owner.slug
-            ));
-        }
-        match self.models.get(slug) {
-            Some(existing) if will_register && own_planned_replay(existing, manifest_id) => {
-                Ok(PackAdmission::ReplaceOwnPlanned)
-            }
-            Some(existing) if will_register => Err(format!(
-                "model slug '{slug}' is already registered (manifest_id '{}', producer: {}). \
-                 The registry key is always `<source model slug>_goz1`; changing \
-                 `outputs.manifest_id` cannot avoid this collision. If the entry is a \
-                 stale planned pack written before pack provenance existed, remove it \
-                 to replay the pack, or remove it and `magere register` the completed \
-                 manifest if you only need the artifact tracked.",
-                existing.manifest_id,
-                existing.producer.as_deref().unwrap_or("unspecified")
-            )),
-            _ => Ok(PackAdmission::Insert),
         }
     }
 
@@ -127,24 +53,11 @@ impl ArtifactRegistry {
             .find(|entry| entry.manifest_id == manifest_id && entry.slug != slug)
     }
 
-    /// Insert a pack entry. `ReplaceOwnPlanned` removes the previous slug first.
-    pub fn commit_pack(
-        &mut self,
-        manifest: &Manifest,
-        produced: ProducedRegistration<'_>,
-        admission: PackAdmission,
-    ) -> Result<(), String> {
-        if admission == PackAdmission::ReplaceOwnPlanned {
-            self.models.remove(&manifest.model.slug);
-        }
-        self.insert_entry(manifest, Some(produced.manifest_path), Some(produced))
-    }
-
-    fn insert_entry(
+    /// Register a model and remember the manifest file that described it.
+    pub fn register_at(
         &mut self,
         manifest: &Manifest,
         manifest_path: Option<&Path>,
-        produced: Option<ProducedRegistration<'_>>,
     ) -> Result<(), String> {
         manifest.validate()?;
 
@@ -172,15 +85,12 @@ impl ArtifactRegistry {
             registered_at: chrono::Utc::now().to_rfc3339(),
             notes: manifest.metadata.description.clone(),
             manifest_path: stored_manifest_path(manifest_path)?,
-            producer: produced
+            producer: None,
+            generated_status: manifest
+                .generated_artifact
                 .as_ref()
-                .map(|produced| produced.producer.to_string()),
-            generated_status: produced
-                .as_ref()
-                .and_then(|produced| produced.generated_status.map(str::to_string)),
-            recipe_id: produced
-                .as_ref()
-                .and_then(|produced| produced.recipe_id.map(str::to_string)),
+                .and_then(|artifact| artifact.status.clone()),
+            recipe_id: None,
         };
         self.models.insert(manifest.model.slug.clone(), entry);
         Ok(())
@@ -220,9 +130,6 @@ impl ArtifactRegistry {
             .as_ref()
             .filter(|_| same_manifest)
             .and_then(|entry| entry.producer.clone());
-        // The manifest being registered is the source of truth for its own
-        // generated status; carrying the previous entry's status over would let
-        // a stale `planned` mark a finished pack as replayable.
         let generated_status = manifest
             .generated_artifact
             .as_ref()
@@ -254,13 +161,6 @@ impl ArtifactRegistry {
         self.models.get(slug)
     }
 
-    /// Look up a model by the manifest id recorded at registration.
-    pub fn lookup_by_manifest_id(&self, manifest_id: &str) -> Option<&RegistryEntry> {
-        self.models
-            .values()
-            .find(|entry| entry.manifest_id == manifest_id)
-    }
-
     /// List all registered models
     #[allow(dead_code)]
     pub fn list_all(&self) -> Vec<&RegistryEntry> {
@@ -282,24 +182,6 @@ impl ArtifactRegistry {
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
     }
-
-    /// Dry-run [`commit_pack`] before pack bytes hit disk: manifest schema and slug ownership.
-    pub fn rehearse_pack_commit(
-        &self,
-        manifest: &Manifest,
-        admission: PackAdmission,
-    ) -> Result<(), String> {
-        manifest
-            .validate()
-            .map_err(|e| format!("emitted manifest is invalid: {e}"))?;
-        match admission {
-            PackAdmission::ReplaceOwnPlanned => Ok(()),
-            PackAdmission::Insert if self.models.contains_key(&manifest.model.slug) => Err(
-                format!("model slug '{}' is already registered", manifest.model.slug),
-            ),
-            PackAdmission::Insert => Ok(()),
-        }
-    }
 }
 
 /// Store an absolute manifest path so later lookups survive a working-directory change.
@@ -311,12 +193,6 @@ pub fn canonical_manifest_path(path: &Path) -> Result<PathBuf, String> {
             e
         )
     })
-}
-
-fn own_planned_replay(existing: &RegistryEntry, manifest_id: &str) -> bool {
-    existing.manifest_id == manifest_id
-        && existing.producer.as_deref() == Some(PACK_GOZ1_PRODUCER)
-        && existing.generated_status.as_deref() == Some("planned")
 }
 
 fn stored_manifest_path(path: Option<&Path>) -> Result<Option<PathBuf>, String> {
@@ -367,7 +243,6 @@ mod tests {
             generated_artifact: None,
             quantization: None,
             backend_compatibility: None,
-            saaq_experiment: None,
             benchmark_linkage: None,
         }
     }
@@ -546,38 +421,6 @@ mod tests {
     }
 
     #[test]
-    fn admit_pack_allows_an_unregistered_run_to_share_a_slug() {
-        let mut registry = ArtifactRegistry::new();
-        let slug = "grok_1_future_goz1";
-        registry.models.insert(
-            slug.to_string(),
-            RegistryEntry {
-                slug: slug.to_string(),
-                manifest_id: "test-pack-v1".to_string(),
-                family: "grok".to_string(),
-                status: "registered".to_string(),
-                registered_at: "2026-08-01T00:00:00Z".to_string(),
-                notes: None,
-                manifest_path: None,
-                producer: Some(PACK_GOZ1_PRODUCER.to_string()),
-                generated_status: Some("planned".to_string()),
-                recipe_id: None,
-            },
-        );
-        assert_eq!(
-            registry.admit_pack(slug, "test-pack-v1", false).unwrap(),
-            PackAdmission::Insert,
-            "an unregistered run never writes the registry, so slug ownership \
-             does not apply — the output-path checks guard the entry's files"
-        );
-        assert_eq!(
-            registry.admit_pack(slug, "test-pack-v1", true).unwrap(),
-            PackAdmission::ReplaceOwnPlanned,
-            "the same entry still replays when the run will register"
-        );
-    }
-
-    #[test]
     fn register_or_update_takes_generated_status_from_the_manifest() {
         let mut registry = ArtifactRegistry::new();
         let slug = "test_model";
@@ -591,7 +434,7 @@ mod tests {
                 registered_at: "2026-08-01T00:00:00Z".to_string(),
                 notes: None,
                 manifest_path: None,
-                producer: Some(PACK_GOZ1_PRODUCER.to_string()),
+                producer: Some("export".to_string()),
                 generated_status: Some("planned".to_string()),
                 recipe_id: None,
             },
@@ -599,8 +442,8 @@ mod tests {
 
         let mut manifest = create_test_manifest();
         manifest.generated_artifact = Some(crate::manifest::GeneratedArtifact {
-            format: "goz1".to_string(),
-            path: Some("/packs/test.goz1".to_string()),
+            format: "gguf".to_string(),
+            path: Some("/packs/test.gguf".to_string()),
             status: Some("success".to_string()),
             version: Some(1),
             source_url: None,
@@ -619,48 +462,5 @@ mod tests {
             Some("success"),
             "the registered manifest's own status must replace the stale one"
         );
-        assert!(
-            registry.admit_pack(slug, "test-model-v1", true).is_err(),
-            "a finished pack must not be replayable as a planned skeleton"
-        );
-    }
-
-    #[test]
-    fn admit_pack_only_replays_own_planned_skeleton_packs() {
-        let mut registry = ArtifactRegistry::new();
-        let manifest_id = "test-pack-v1";
-        let slug = "grok_1_future_goz1";
-        for (generated_status, expect_replay) in [
-            (Some("planned"), true),
-            (Some("success"), false),
-            (None, false),
-        ] {
-            registry.models.clear();
-            registry.models.insert(
-                slug.to_string(),
-                RegistryEntry {
-                    slug: slug.to_string(),
-                    manifest_id: manifest_id.to_string(),
-                    family: "grok".to_string(),
-                    status: "registered".to_string(),
-                    registered_at: "2026-08-01T00:00:00Z".to_string(),
-                    notes: None,
-                    manifest_path: None,
-                    producer: Some(PACK_GOZ1_PRODUCER.to_string()),
-                    generated_status: generated_status.map(str::to_string),
-                    recipe_id: None,
-                },
-            );
-            let admission = registry.admit_pack(slug, manifest_id, true);
-            if expect_replay {
-                assert_eq!(admission.unwrap(), PackAdmission::ReplaceOwnPlanned);
-            } else {
-                assert!(
-                    admission.is_err(),
-                    "status {:?} must not replay",
-                    generated_status
-                );
-            }
-        }
     }
 }

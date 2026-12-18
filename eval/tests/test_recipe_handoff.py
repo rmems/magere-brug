@@ -75,6 +75,34 @@ def test_native_version_requires_supported_integer(tmp_path: Path, version: obje
         load_manifest(path)
 
 
+@pytest.mark.parametrize("quantization", [None, {"method": "gguf"}])
+def test_generated_gguf_uses_its_own_precision(tmp_path, quantization) -> None:
+    native = _native_manifest("source.gguf")
+    native["source_artifact"]["dtype_summary"] = "int4"
+    native["generated_artifact"].update(format="gguf", dtype_summary="q6_k", path="output.gguf")
+    native["quantization"] = quantization
+    (tmp_path / "output.gguf").write_bytes(b"fixture")
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    result = run_artifact_smoke(path, tmp_path / "reports", ["json"])["result"]
+    assert result["status"] == "success" and result["runtime_format"] == "generated_gguf"
+    assert result["bits"] == 6 and result["perplexity"] is None
+
+
+def test_native_manifest_cannot_bypass_generated_file_checks_by_adding_model_name(tmp_path) -> None:
+    from magere_eval.manifest import load_manifest_from_string
+
+    native = _native_manifest("source.gguf")
+    native["model_name"] = "ambiguous"
+    (tmp_path / "source.gguf").write_bytes(b"fixture")
+    path = tmp_path / "manifest.json"
+    _write_json(path, native)
+    with pytest.raises(ValueError, match="ambiguous"):
+        load_manifest(path)
+    with pytest.raises(ValueError, match="ambiguous"):
+        load_manifest_from_string(path.read_text())
+
+
 def test_legacy_handoff_reads_native_manifest(tmp_path: Path) -> None:
     (tmp_path / "manifests").mkdir()
     (tmp_path / "handoff").mkdir()

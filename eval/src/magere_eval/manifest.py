@@ -111,6 +111,15 @@ class ModelManifest(BaseModel):
     backend_compatibility: BackendCompatibility | None = None
     benchmark_linkage: BenchmarkLinkage | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_native_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict) and (
+            "generated_artifact" in data or "emitted_manifest" in data or {"metadata", "model"} <= data.keys()
+        ):
+            raise ValueError("ambiguous evaluation and native manifest fields")
+        return data
+
 
 def _parse_raw(content: str, path: Path | None = None) -> Any:
     """Parse JSON or YAML. Prefer YAML for .yml/.yaml; otherwise try JSON then YAML."""
@@ -156,6 +165,7 @@ class _NativeArtifact(BaseModel):
     path: str | None = None
     source_url: str | None = None
     checksum: dict[str, str | None] | None = None
+    dtype_summary: str | None = None
 
     def eval_fields(self, base: Path) -> dict[str, Any]:
         path = self.path
@@ -171,20 +181,6 @@ class _NativeArtifact(BaseModel):
             fields["path"] = _artifact_path(base, path)
         return fields
 
-
-class _NativeSource(_NativeArtifact):
-    format: Literal["safetensors", "gguf", "hf_repo", "local_dir"]
-    path: str = Field(min_length=1)
-    dtype_summary: str | None = None
-
-    def eval_fields(self, base: Path) -> dict[str, Any]:
-        fields = super().eval_fields(base)
-        if self.format == "safetensors":
-            path = Path(fields["path"])
-            if path.exists() and not path.is_file():
-                raise ValueError("native safetensors source must be a regular file")
-        return fields
-
     def precision(self, quantization: _NativeQuantization | None) -> dict[str, Any]:
         quantization = quantization or _NativeQuantization()
         method, bits = quantization.method, quantization.bits
@@ -197,6 +193,19 @@ class _NativeSource(_NativeArtifact):
             elif self.format != "gguf" and bits != 16 and not method:
                 method = self.dtype_summary
         return {"quantization_method": method, "bits": bits}
+
+
+class _NativeSource(_NativeArtifact):
+    format: Literal["safetensors", "gguf", "hf_repo", "local_dir"]
+    path: str = Field(min_length=1)
+
+    def eval_fields(self, base: Path) -> dict[str, Any]:
+        fields = super().eval_fields(base)
+        if self.format == "safetensors":
+            path = Path(fields["path"])
+            if path.exists() and not path.is_file():
+                raise ValueError("native safetensors source must be a regular file")
+        return fields
 
 
 class _NativeGenerated(_NativeArtifact):
@@ -247,6 +256,8 @@ class _NativeManifest(BaseModel):
                 bits=quantization.bits,
                 calibration_dataset=quantization.calibration_dataset,
             )
+            if artifact.format == "gguf" and quantization.bits is None:
+                fields.update(artifact.precision(quantization))
             generated.append(GeneratedArtifact.model_validate(fields))
         source = self.source_artifact.eval_fields(base)
         source.update(self.source_artifact.precision(None if generated else self.quantization))

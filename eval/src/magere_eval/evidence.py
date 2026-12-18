@@ -493,11 +493,10 @@ def load_evidence(payload: Mapping[str, Any]) -> EvidenceRecord:
         raise EvidenceError(f"evidence payload must be an object, got {type(payload).__name__}")
     # Smoke reports wrap a versioned envelope next to the legacy row; the
     # envelope is authoritative and must never be shadowed by re-migrating the row.
-    embedded = payload.get("evidence")
-    if "schema_version" not in payload and isinstance(embedded, Mapping):
-        return load_evidence(embedded)
-    _reject_prerename_schema(payload)
     version = _payload_version(payload)
+    if version == LEGACY_SCHEMA_VERSION and "evidence" in payload:
+        return load_evidence(payload["evidence"])
+    _reject_prerename_schema(payload)
     current: Mapping[str, Any] = payload
     while version < EVIDENCE_SCHEMA_VERSION:
         current = _MIGRATIONS[version](current)

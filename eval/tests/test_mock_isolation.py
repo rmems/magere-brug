@@ -141,6 +141,16 @@ def test_empty_failure_reason_still_yields_an_error_reason() -> None:
     assert all(m.status is MetricStatus.ERROR and m.reason == "artifact smoke failed" for m in record.metrics)
 
 
+@pytest.mark.parametrize("invalid", [None, [], 0, "invalid"])
+def test_invalid_evidence_cannot_promote_a_metadata_only_result(invalid) -> None:
+    legacy = {"result": {"run_id": "binary", "status": "success"}}
+    assert load_evidence(legacy).execution_kind is ExecutionKind.MOCK
+    with pytest.raises(EvidenceError, match="object"):
+        load_evidence({**legacy, "evidence": invalid})
+    with pytest.raises(EvidenceError, match="object"):
+        load_evidence({**legacy, "schema_version": 0, "evidence": invalid})
+
+
 def test_smoke_report_file_reads_back_its_embedded_envelope(tmp_path: Path) -> None:
     from benchmarks.artifact_smoke import run_artifact_smoke
     from magere_eval.evidence_io import read_evidence_json

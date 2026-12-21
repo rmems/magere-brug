@@ -56,7 +56,3 @@ impl Default for QuantizeConfig {
 pub const GROK1_HIDDEN_DIM: usize = 6144;
 pub const GROK1_VOCAB_SIZE: usize = 131_072;
 pub const GROK1_TENSOR_TOTAL: usize = 770;
-
-/// GOZ1 format constants.
-pub const GOZ1_MAGIC: &[u8] = b"GOZ1";
-pub const GOZ1_VERSION: u32 = 1;

@@ -1,0 +1,361 @@
+"""DatasetCache implementation: load, store, quarantine, and publish."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+from typing import Never
+
+from benchmarks import dataset_cache_hf
+from benchmarks.dataset_cache_io import (
+    destination_occupied_by_live_entry,
+    is_directory,
+    is_regular_file,
+    is_symlink,
+    lstat_or_none,
+    open_dir_nofollow,
+    parse_manifest,
+    read_in_dir,
+    records_if_valid,
+    write_cache_files,
+    write_text_nofollow,
+)
+from benchmarks.dataset_cache_models import (
+    DEFAULT_CACHE_MODE,
+    LICENSE_SCOPE_DATASET_SOURCE,
+    MANIFEST_FILENAME,
+    QUARANTINE_DIRNAME,
+    RECORDS_FILENAME,
+    CacheKey,
+    CacheLoad,
+    CacheManifest,
+    CacheMissError,
+    CacheMode,
+    CacheValidationError,
+    DatasetFetchFn,
+    FetchResult,
+    cache_key_for,
+    checksum_bytes,
+    default_cache_root,
+    encode_records,
+    normalize_license,
+    parse_cache_mode,
+    utc_timestamp,
+)
+from benchmarks.dataset_hf_pin import is_commit_sha, validate_dataset_repo
+from benchmarks.dataset_support import catalog_entry
+from benchmarks.dataset_types import DatasetSpec
+from benchmarks.dataset_validation import required_min_samples, validate_sample_count
+
+
+def _check_sample_count(spec: DatasetSpec, count: int) -> None:
+    minimum = required_min_samples(spec, catalog_entry(spec.name))
+    validate_sample_count(spec.name, count, minimum, spec.max_samples)
+
+
+def _needs_revision_pin(key: CacheKey) -> bool:
+    return bool(key.hf_id) and not is_commit_sha(key.revision)
+
+
+class DatasetCache:
+    def __init__(self, root: Path, mode: CacheMode) -> None:
+        self.root = root
+        self.mode = mode
+
+    @staticmethod
+    def for_spec(spec: DatasetSpec) -> "DatasetCache":
+        mode_raw = (
+            spec.cache_mode
+            or os.environ.get("PEIRA_DATASET_CACHE_MODE")
+            or DEFAULT_CACHE_MODE
+        )
+        root_raw = spec.cache_root
+        root = Path(root_raw).expanduser() if root_raw else default_cache_root()
+        return DatasetCache(root=root, mode=parse_cache_mode(mode_raw))
+
+    def key_for(
+        self, spec: DatasetSpec, *, resolved_revision: str | None = None
+    ) -> CacheKey:
+        if spec.hf_id:
+            validate_dataset_repo(spec.hf_id)
+        return cache_key_for(spec, resolved_revision=resolved_revision)
+
+    def entry_dir(self, key: CacheKey) -> Path:
+        return self.root / key.digest()
+
+    def load(self, spec: DatasetSpec, fetch: DatasetFetchFn) -> CacheLoad:
+        requested = self.key_for(spec)
+        key = self._cached_key(requested)
+        entry = self.entry_dir(key)
+        existing = self._load_existing(entry, key)
+        if existing is not None and self._use_existing_without_fetch():
+            return existing
+        if not self._may_fetch():
+            raise CacheMissError(
+                self._miss_message(spec, key, entry),
+                path=entry,
+                reason="missing-artifact",
+            )
+        spec, resolved = self._resolve_target(spec, requested)
+        if resolved != key:
+            entry = self.entry_dir(resolved)
+            existing = self._load_existing(entry, resolved)
+        if existing is None or not self._use_existing_without_fetch():
+            existing = self._fetch_and_store(spec, resolved, entry, existing, fetch)
+        else:
+            _check_sample_count(spec, len(existing.records))
+        if requested != resolved:
+            self._remember_revision(requested, resolved.revision)
+        return existing
+
+    def _resolve_target(self, spec: DatasetSpec, requested: CacheKey) -> tuple[DatasetSpec, CacheKey]:
+        if not _needs_revision_pin(requested):
+            return spec, requested
+        revision = dataset_cache_hf.resolve_huggingface_revision(spec)
+        return replace(spec, revision=revision), replace(requested, revision=revision)
+
+    def _cached_key(self, requested: CacheKey) -> CacheKey:
+        """Resolve only a validated commit, never a path supplied by a cache file."""
+        if self.mode is CacheMode.ONLINE or not _needs_revision_pin(requested):
+            return requested
+        ref = self.root / f"{requested.digest()}.ref"
+        st = lstat_or_none(ref)
+        if st is None:
+            return requested
+        if not is_regular_file(st) or st.st_size != 40:
+            raise CacheValidationError("invalid cached revision", path=ref, reason="invalid-ref")
+        fd = open_dir_nofollow(self.root)
+        try:
+            revision = read_in_dir(fd, ref.name, self.root).decode("ascii", errors="replace")
+        finally:
+            os.close(fd)
+        if not is_commit_sha(revision):
+            raise CacheValidationError("invalid cached revision", path=ref, reason="invalid-ref")
+        return replace(requested, revision=revision)
+
+    def _remember_revision(self, requested: CacheKey, revision: str) -> None:
+        # Publish after the immutable entry is available, including on a resolved cache hit.
+        ref = self.root / f"{requested.digest()}.ref"
+        fd, temporary = tempfile.mkstemp(dir=self.root)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(revision.encode("ascii"))
+            os.replace(temporary, ref)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+    def _load_existing(self, entry: Path, key: CacheKey) -> CacheLoad | None:
+        if lstat_or_none(entry) is None:
+            return None
+        try:
+            return self._read_valid(entry, key)
+        except CacheValidationError as exc:
+            quarantined = self._quarantine(entry, reason=exc.reason or str(exc))
+            if not self._may_fetch():
+                raise CacheValidationError(
+                    f"Rejected cache entry {entry}: {exc.reason}. "
+                    f"Quarantined to {quarantined} (original bytes were not deleted).",
+                    path=entry,
+                    reason=exc.reason,
+                    quarantined_to=quarantined,
+                ) from exc
+            return None
+
+    def _fetch_and_store(
+        self,
+        spec: DatasetSpec,
+        key: CacheKey,
+        entry: Path,
+        existing: CacheLoad | None,
+        fetch: DatasetFetchFn,
+    ) -> CacheLoad:
+        fetched = fetch(spec)
+        if key.hf_id and fetched.resolved_revision != key.revision:
+            raise CacheValidationError("fetched revision differs from pin", path=entry, reason="revision-mismatch")
+        _check_sample_count(spec, len(fetched.records))
+        payload = encode_records(
+            fetched.records, allow_empty_prompt=fetched.allow_empty_prompt
+        )
+        checksum = checksum_bytes(payload)
+        if existing is not None and _fetched_matches_manifest(existing.manifest, fetched, checksum):
+            return existing
+        if existing is not None:
+            self._quarantine(
+                entry,
+                reason=(
+                    "online fetch checksum or provenance differed from the cached "
+                    f"entry (cached={existing.manifest.checksum_sha256}, "
+                    f"fetched={checksum})"
+                ),
+            )
+        return self._store(key, fetched, payload, checksum)
+
+    def _use_existing_without_fetch(self) -> bool:
+        match self.mode:
+            case CacheMode.OFFLINE | CacheMode.PREFER_CACHE:
+                return True
+            case CacheMode.ONLINE:
+                return False
+            case _:
+                unreachable: Never = self.mode
+                raise ValueError(f"unhandled cache mode: {unreachable}")
+
+    def _may_fetch(self) -> bool:
+        match self.mode:
+            case CacheMode.OFFLINE:
+                return False
+            case CacheMode.PREFER_CACHE:
+                return True
+            case CacheMode.ONLINE:
+                return True
+            case _:
+                unreachable: Never = self.mode
+                raise ValueError(f"unhandled cache mode: {unreachable}")
+
+    def _read_valid(self, entry: Path, key: CacheKey) -> CacheLoad:
+        dir_fd = open_dir_nofollow(entry)
+        try:
+            payload = read_in_dir(dir_fd, RECORDS_FILENAME, entry)
+            manifest_bytes = read_in_dir(dir_fd, MANIFEST_FILENAME, entry)
+        finally:
+            os.close(dir_fd)
+        manifest = parse_manifest(manifest_bytes, entry)
+        records = records_if_valid(entry, key, manifest, payload)
+        return CacheLoad(
+            records=records,
+            manifest=manifest,
+            cache_path=entry,
+            cache_hit=True,
+        )
+
+    def _store(
+        self,
+        key: CacheKey,
+        fetched: FetchResult,
+        payload: bytes,
+        checksum: str,
+    ) -> CacheLoad:
+        self._ensure_writable_root()
+        token = f"{os.getpid()}-{secrets.token_hex(8)}"
+        staging = self.root / f".{key.digest()}.staging-{token}"
+        staging.mkdir(parents=False)
+        manifest = _manifest_for_store(key, fetched, checksum)
+        live = self.entry_dir(key)
+        try:
+            write_cache_files(staging, payload, manifest)
+            published = self._publish_staging(staging, live)
+            if not published:
+                return self._read_valid(live, key)
+        except (OSError, CacheValidationError):
+            if lstat_or_none(staging) is not None:
+                self._quarantine(staging, reason="incomplete-store")
+            raise
+        return CacheLoad(
+            records=list(fetched.records),
+            manifest=manifest,
+            cache_path=live,
+            cache_hit=False,
+        )
+
+    def _publish_staging(self, staging: Path, live: Path) -> bool:
+        try:
+            os.rename(staging, live)
+        except OSError as exc:
+            if not destination_occupied_by_live_entry(exc, live):
+                raise
+            if lstat_or_none(staging) is not None:
+                self._quarantine(staging, reason="lost-publish-race")
+            return False
+        return True
+
+    def _ensure_writable_root(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            st = self.root.stat()
+        except OSError as exc:
+            raise CacheValidationError(
+                f"cache root is not usable: {self.root}",
+                path=self.root,
+                reason="cache-root-unusable",
+            ) from exc
+        if not is_directory(st):
+            raise CacheValidationError(
+                f"cache root is not a directory: {self.root}",
+                path=self.root,
+                reason="not-a-directory",
+            )
+
+    def _quarantine(self, entry: Path, *, reason: str) -> Path:
+        dest_parent = self.root / QUARANTINE_DIRNAME
+        self._ensure_real_directory(dest_parent)
+        dest = Path(tempfile.mkdtemp(prefix=f"{entry.name}-", dir=dest_parent))
+        source = lstat_or_none(entry)
+        if source is not None and is_symlink(source):
+            write_text_nofollow(dest / "rejected-symlink", os.readlink(entry) + "\n")
+            entry.unlink()
+        elif source is not None:
+            os.rename(entry, dest / "entry")
+        note = {
+            "reason": reason,
+            "original_path": str(entry),
+            "quarantined_at": utc_timestamp(),
+        }
+        write_text_nofollow(
+            dest / "quarantine.json",
+            json.dumps(note, indent=2, sort_keys=True) + "\n",
+        )
+        return dest
+
+    def _ensure_real_directory(self, path: Path) -> None:
+        path.mkdir(parents=True, exist_ok=True)
+        st = path.lstat()
+        if is_symlink(st) or not is_directory(st):
+            raise CacheValidationError(
+                f"cache path is not a real directory: {path}",
+                path=path,
+                reason="unsafe-symlink",
+            )
+
+    def _miss_message(self, spec: DatasetSpec, key: CacheKey, entry: Path) -> str:
+        return (
+            f"Offline cache miss for dataset {spec.name!r} "
+            f"(configuration={key.configuration!r}, split={key.split!r}, "
+            f"revision={key.revision!r}, schema={key.schema_version!r}). "
+            f"No artifact at {entry}. Place {RECORDS_FILENAME} and "
+            f"{MANIFEST_FILENAME} there, or rerun with cache mode "
+            f"{CacheMode.PREFER_CACHE.value!r} or {CacheMode.ONLINE.value!r} "
+            "to populate the cache. No network client was invoked."
+        )
+
+
+def _manifest_for_store(key: CacheKey, fetched: FetchResult, checksum: str) -> CacheManifest:
+    return CacheManifest(
+        cache_key=key.as_dict(),
+        cache_key_digest=key.digest(),
+        source_uri=fetched.source_uri,
+        resolved_revision=fetched.resolved_revision,
+        retrieved_at=utc_timestamp(),
+        checksum_sha256=checksum,
+        row_count=len(fetched.records),
+        upstream_license=normalize_license(fetched.upstream_license),
+        license_scope=LICENSE_SCOPE_DATASET_SOURCE,
+        loader_schema_version=key.schema_version,
+        allow_empty_prompt=fetched.allow_empty_prompt,
+    )
+
+
+def _fetched_matches_manifest(
+    manifest: CacheManifest,
+    fetched: FetchResult,
+    checksum: str,
+) -> bool:
+    return (
+        manifest.checksum_sha256 == checksum
+        and manifest.resolved_revision == fetched.resolved_revision
+        and manifest.source_uri == fetched.source_uri
+        and manifest.upstream_license == normalize_license(fetched.upstream_license)
+    )

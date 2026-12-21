@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 //! # magere-corinth-core
 //!
-//! Proven CPU-only SNN pipeline components extracted from `corinth-canal`.
+//! CPU-only SNN pipeline components extracted from `corinth-canal`.
 //!
 //! ## Runtime pipeline
 //!
@@ -19,9 +19,6 @@
 //!        │
 //!        ▼  Projector
 //! dense embedding [EMBEDDING_DIM = 2048]
-//!        │
-//!        ▼  SnnLatentCalibrator
-//! SAAQ latent calibration / telemetry export
 //! ```
 //!
 //! This crate intentionally contains **no CUDA code** — GPU kernels live in
@@ -30,7 +27,6 @@
 
 pub mod error;
 pub mod funnel;
-pub mod latent;
 pub mod metric;
 pub mod projector;
 pub mod telemetry;
@@ -41,16 +37,11 @@ pub use funnel::{
     FUNNEL_HIDDEN_NEURONS, FUNNEL_INPUT_NEURONS, FunnelActivity, SignedSplitBankBridge,
     SparseGifHiddenLayer, TelemetryFunnel,
 };
-pub use latent::{
-    SaaqUpdateRule, SnnDualLatentCalibrator, SnnLatentCalibrator, SnnLatentCsvExporter,
-    SnnLatentSnapshot,
-};
 pub use telemetry::TelemetryEncoder;
 pub use types::{
     CheckpointFormat, CloudModelSpec, EMBEDDING_DIM, ModelArchitectureClass, ModelConfig,
     ModelFamily, ModelOutput, ModelTarget, ProjectionMode, RoutingMode, TelemetrySnapshot,
 };
 
-/// Version of this crate, recorded verbatim in SAAQ run manifests so a run
-/// can be traced back to the pipeline build that produced it.
+/// Version of the CPU telemetry pipeline.
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");

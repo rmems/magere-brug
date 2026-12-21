@@ -22,7 +22,7 @@
   },
   "source_artifact": {
     "format": "gguf",
-    "path": "/models/deepseek/DeepSeek-Coder-V2-Lite-Instruct-q6_k_l.gguf",
+    "path": "models/deepseek/DeepSeek-Coder-V2-Lite-Instruct-q6_k_l.gguf",
     "source_url": "https://huggingface.co/deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct",
     "checksum": {
       "sha256": "def456789abc123def456789abc123def456789abc123def456789abc123def4"
@@ -46,19 +46,14 @@
       "supported": true,
       "status": "testing"
     },
-    "goz1": {
-      "supported": true,
-      "status": "planned"
-    },
     "myelin_accelerator": {
       "supported": true,
       "status": "planned",
-      "kernel_types": ["ternary", "binary", "saaq"]
+      "kernel_types": [
+        "ternary",
+        "binary"
+      ]
     }
-  },
-  "saaq_experiment": {
-    "saaq_version": "saaq_v1_5",
-    "telemetry_source": "csv_code_tracing"
   },
   "benchmark_linkage": {
     "status": "pending"

@@ -5,3 +5,9 @@
 exclude_paths:
   - AGENTS.md
   - CLAUDE.md
+
+# Skip only the Lizard source length check for the generated dependency lockfile.
+engines:
+  lizard:
+    exclude_paths:
+      - "eval/uv.lock"

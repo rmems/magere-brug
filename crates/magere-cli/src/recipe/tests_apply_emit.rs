@@ -210,7 +210,7 @@ fn test_handoff_status_follows_combine_target() {
           "type": "register",
           "inputs": { "source_manifest": "manifest.json" },
           "handoff": {
-            "combine_for_ai": { "enabled": false, "status": "ready" }
+            "quantization_eval": { "enabled": false, "status": "ready" }
           }
         }"#,
     )

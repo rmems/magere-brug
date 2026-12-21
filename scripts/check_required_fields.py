@@ -6,7 +6,7 @@ Usage:
     python3 scripts/check_required_fields.py manifests/examples/*.json
 
 Checks:
-    - metadata.schema_version >= 1
+    - metadata.schema_version == 1
     - metadata.created_at is present
     - metadata.manifest_id is present
     - model.slug, model.name, model.family are present
@@ -47,9 +47,9 @@ def check_manifest(path: str) -> list[str]:
         errors.append(f"{path}: Missing metadata fields: {missing_meta}")
 
     schema_version = metadata.get("schema_version", 0)
-    if not isinstance(schema_version, int) or isinstance(schema_version, bool) or schema_version < 1:
+    if not isinstance(schema_version, int) or isinstance(schema_version, bool) or schema_version != 1:
         errors.append(
-            f"{path}: metadata.schema_version must be >= 1"
+            f"{path}: metadata.schema_version must be 1"
         )
 
     if not metadata.get("created_at"):

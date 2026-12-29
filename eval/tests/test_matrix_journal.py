@@ -322,7 +322,9 @@ def test_cli_resume_isolates_unreadable_input(tmp_path: Path, monkeypatch) -> No
     assert "unreadable fixture" in failed["error"]
     assert failed["artifact_checksum"] is None
     assert reused["state"] == "skipped" and reused["attempt"] == 1
-    assert reused["artifact_checksum"] == first.aggregate["cells"][1]["artifact_checksum"]
+    assert (
+        reused["artifact_checksum"] == first.aggregate["cells"][1]["artifact_checksum"]
+    )
 
 
 def test_skip_preserves_execution_times_on_resume_and_replay(tmp_path: Path) -> None:
@@ -342,11 +344,13 @@ def test_skip_preserves_execution_times_on_resume_and_replay(tmp_path: Path) -> 
     assert skip["state"] == "skipped" and skip["ts"] == later
 
 
-def test_interrupted_retry_invalidates_aggregate_before_result(tmp_path: Path, monkeypatch) -> None:
+def test_interrupted_retry_invalidates_aggregate_before_result(
+    tmp_path: Path, monkeypatch
+) -> None:
     config = write_matrix_config(tmp_path, quantization=["fp16"])
     output = tmp_path / "out"
     first = run_matrix(config, output)
-    status, = first.statuses.values()
+    (status,) = first.statuses.values()
     artifact = Path(status.artifact_path)
     (tmp_path / "data.jsonl").write_text('{"prompt":"changed","reference":"toy"}')
     original = Path.unlink

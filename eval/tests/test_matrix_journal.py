@@ -344,6 +344,25 @@ def test_skip_preserves_execution_times_on_resume_and_replay(tmp_path: Path) -> 
     assert skip["state"] == "skipped" and skip["ts"] == later
 
 
+def test_rejected_retry_path_preserves_previous_aggregate(tmp_path, monkeypatch):
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    output = tmp_path / "out"
+    cell_id = load_matrix_config(config).cells[0].cell_id()
+    hooks = MatrixHooks(fail_on_attempt={cell_id: 1})
+    first = run_matrix(config, output, hooks=hooks)
+    saved = first.aggregate_path.read_bytes()
+    journal = first.journal_path.read_bytes()
+
+    def reject_path(*args):
+        raise MatrixError("invalid cell path")
+
+    monkeypatch.setattr("benchmarks.matrix_session.cell_artifact_path", reject_path)
+    with pytest.raises(MatrixError, match="invalid cell path"):
+        run_matrix(config, output, retry=RetryPolicy(retry_failed=True, max_attempts=2))
+    assert first.journal_path.read_bytes() == journal
+    assert first.aggregate_path.read_bytes() == saved
+
+
 def test_aggregate_cleanup_error_does_not_consume_attempts(tmp_path, capsys):
     config = write_matrix_config(tmp_path, quantization=["fp16"])
     output = tmp_path / "out"

@@ -371,6 +371,8 @@ def _run_cell(
     attempt = status.attempt + 1
     artifact = cell_artifact_path(ctx.matrix_dir, cell_id)
     running = transition_record(identity, CellState.RUNNING, attempt, ctx.hooks.clock())
+    # Invalidate the shared report after path validation but before spending an attempt.
+    ctx.aggregate_path.unlink(missing_ok=True)
     ctx.journal.append(running)
     apply_transition(status, running)
     try:
@@ -418,8 +420,6 @@ def _process_cell(
         _record_skip(ctx, identity, status)
         return
     if action is Action.RUN:
-        # Invalidate the shared report before committing an attempt or removing its result.
-        ctx.aggregate_path.unlink(missing_ok=True)
         _run_cell(ctx, identity, status, loaded)
         return
     never: Never = action

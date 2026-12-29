@@ -374,8 +374,6 @@ def _run_cell(
     ctx.journal.append(running)
     apply_transition(status, running)
     try:
-        # A crash during a retry must not leave an aggregate citing a removed result.
-        ctx.aggregate_path.unlink(missing_ok=True)
         artifact.unlink(missing_ok=True)
         ctx.hooks.on_commit(CommitPoint.JOURNAL_WRITE, cell_id, CellState.RUNNING)
         if cell_id in ctx.hooks.fail_cell_ids or attempt == ctx.hooks.fail_on_attempt.get(cell_id):
@@ -420,6 +418,8 @@ def _process_cell(
         _record_skip(ctx, identity, status)
         return
     if action is Action.RUN:
+        # Invalidate the shared report before committing an attempt or removing its result.
+        ctx.aggregate_path.unlink(missing_ok=True)
         _run_cell(ctx, identity, status, loaded)
         return
     never: Never = action

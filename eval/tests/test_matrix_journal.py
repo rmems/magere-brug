@@ -344,6 +344,30 @@ def test_skip_preserves_execution_times_on_resume_and_replay(tmp_path: Path) -> 
     assert skip["state"] == "skipped" and skip["ts"] == later
 
 
+def test_aggregate_cleanup_error_does_not_consume_attempts(tmp_path, capsys):
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    output = tmp_path / "out"
+    first = run_matrix(config, output)
+    (status,) = first.statuses.values()
+    artifact = Path(status.artifact_path)
+    saved = artifact.read_bytes()
+    journal = first.journal_path.read_bytes()
+    (tmp_path / "data.jsonl").write_text('{"prompt":"changed","reference":"toy"}')
+    first.aggregate_path.unlink()
+    first.aggregate_path.mkdir()
+
+    assert run_matrix_main(["--config", str(config), "--output-dir", str(output)]) == 1
+    assert "aggregate.json" in capsys.readouterr().err
+    assert first.journal_path.read_bytes() == journal
+    assert artifact.read_bytes() == saved
+
+    first.aggregate_path.rmdir()
+    recovered = run_matrix(config, output)
+    (cell,) = recovered.aggregate["cells"]
+    assert cell["state"] == "succeeded" and cell["attempt"] == 2
+    assert cell["artifact_checksum"] == sha256_hex(artifact.read_bytes())
+
+
 def test_interrupted_retry_invalidates_aggregate_before_result(
     tmp_path: Path, monkeypatch
 ) -> None:

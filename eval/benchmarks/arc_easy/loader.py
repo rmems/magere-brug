@@ -25,10 +25,6 @@ def _arc_answer_index(answer_key: Any, labels: list[str]) -> int:
     raise ValueError(f"cannot resolve ARC answerKey {answer_key!r} against {labels}")
 
 
-def _as_str_list(value: Any) -> list[str]:
-    return [str(item) for item in value or []]
-
-
 def _aligned_arc_labels(texts: list[str], labels: list[str]) -> list[str]:
     if not labels:
         return [str(index) for index in range(1, len(texts) + 1)]
@@ -43,11 +39,18 @@ def _aligned_arc_labels(texts: list[str], labels: list[str]) -> list[str]:
 def _arc_choice_lists(choices: Any) -> tuple[list[str], list[str]] | None:
     if not isinstance(choices, dict):
         return None
-    texts = _as_str_list(choices.get("text"))
+    texts = choices.get("text")
+    if not isinstance(texts, list) or not all(isinstance(text, str) for text in texts):
+        raise ValueError("ARC choices.text must be a list of strings")
+
+    raw_labels = choices.get("label")
+    if raw_labels is not None and not isinstance(raw_labels, list):
+        raise ValueError("ARC choices.label must be a list when present")
     if len(texts) < 2:
         return None
-    labels = _aligned_arc_labels(texts, _as_str_list(choices.get("label")))
-    return texts, labels
+
+    labels = [str(label) for label in raw_labels] if raw_labels is not None else []
+    return texts, _aligned_arc_labels(texts, labels)
 
 
 def map_arc_easy_row(row: dict[str, Any]) -> DatasetRecord | None:

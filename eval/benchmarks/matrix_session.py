@@ -105,7 +105,12 @@ def artifact_is_valid(status: CellStatus, output_dir: Path) -> bool:
     # Only an explicit file can be revalidated without resolving a branch or a fallback.
     if not status.identity.dataset.has_local_input or status.inputs_checksum is None:
         return False
-    if status.inputs_checksum != inputs_checksum(status.identity.dataset):
+    try:
+        current_checksum = inputs_checksum(status.identity.dataset)
+    except OSError:
+        # Let the normal cell attempt record a persistent input error.
+        return False
+    if status.inputs_checksum != current_checksum:
         return False
     path = cell_artifact_path(output_dir, status.identity.cell_id())
     return _matches_result(path, status.artifact_checksum)
@@ -369,6 +374,8 @@ def _run_cell(
     ctx.journal.append(running)
     apply_transition(status, running)
     try:
+        # A crash during a retry must not leave an aggregate citing a removed result.
+        ctx.aggregate_path.unlink(missing_ok=True)
         artifact.unlink(missing_ok=True)
         ctx.hooks.on_commit(CommitPoint.JOURNAL_WRITE, cell_id, CellState.RUNNING)
         if cell_id in ctx.hooks.fail_cell_ids or attempt == ctx.hooks.fail_on_attempt.get(cell_id):

@@ -9,6 +9,7 @@ import pytest
 
 from benchmarks.journal import (
     CellState,
+    CommitPoint,
     JournalError,
     ResumeJournal,
     encode_record,
@@ -20,9 +21,12 @@ from benchmarks.matrix import (
     MatrixDefinition,
     MatrixError,
     RetryPolicy,
+    sha256_hex,
 )
 from benchmarks.matrix_runner import (
+    CrashPlan,
     MatrixHooks,
+    SimulatedInterrupt,
     load_matrix_config,
     run_matrix,
 )
@@ -297,6 +301,121 @@ def test_open_reset_clears_journal_after_lock(tmp_path: Path) -> None:
         assert not path.exists() or path.stat().st_size == 0
     finally:
         journal.close()
+
+
+def test_cli_resume_isolates_unreadable_input(tmp_path: Path, monkeypatch) -> None:
+    config = write_matrix_config(tmp_path, quantization=["fp16"], extra_datasets=1)
+    output = tmp_path / "out"
+    first = run_matrix(config, output)
+    blocked = tmp_path / "data.jsonl"
+    original = Path.read_bytes
+
+    def read_bytes(path):
+        if path == blocked:
+            raise PermissionError("unreadable fixture")
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    assert run_matrix_main(["--config", str(config), "--output-dir", str(output)]) == 1
+    failed, reused = json.loads(first.aggregate_path.read_bytes())["cells"]
+    assert failed["state"] == "failed" and failed["attempt"] == 2
+    assert "unreadable fixture" in failed["error"]
+    assert failed["artifact_checksum"] is None
+    assert reused["state"] == "skipped" and reused["attempt"] == 1
+    assert (
+        reused["artifact_checksum"] == first.aggregate["cells"][1]["artifact_checksum"]
+    )
+
+
+def test_skip_preserves_execution_times_on_resume_and_replay(tmp_path: Path) -> None:
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    output = tmp_path / "out"
+    ticks = iter(f"2026-01-01T00:00:{i:02d}Z" for i in range(60))
+    first = run_matrix(config, output, hooks=MatrixHooks(clock=ticks.__next__))
+    original = first.aggregate["cells"][0]
+    later = "2026-01-02T00:00:00Z"
+    for _ in range(2):
+        resumed = run_matrix(config, output, hooks=MatrixHooks(clock=lambda: later))
+        cell = resumed.aggregate["cells"][0]
+        assert cell["state"] == "skipped"
+        for key in ("started_at", "finished_at", "attempt", "artifact_checksum"):
+            assert cell[key] == original[key]
+    skip = replay_journal(first.journal_path).records[-1]
+    assert skip["state"] == "skipped" and skip["ts"] == later
+
+
+def test_rejected_retry_path_preserves_previous_aggregate(tmp_path, monkeypatch):
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    output = tmp_path / "out"
+    cell_id = load_matrix_config(config).cells[0].cell_id()
+    hooks = MatrixHooks(fail_on_attempt={cell_id: 1})
+    first = run_matrix(config, output, hooks=hooks)
+    saved = first.aggregate_path.read_bytes()
+    journal = first.journal_path.read_bytes()
+
+    def reject_path(*args):
+        raise MatrixError("invalid cell path")
+
+    monkeypatch.setattr("benchmarks.matrix_session.cell_artifact_path", reject_path)
+    with pytest.raises(MatrixError, match="invalid cell path"):
+        run_matrix(config, output, retry=RetryPolicy(retry_failed=True, max_attempts=2))
+    assert first.journal_path.read_bytes() == journal
+    assert first.aggregate_path.read_bytes() == saved
+
+
+def test_aggregate_cleanup_error_does_not_consume_attempts(tmp_path, capsys):
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    output = tmp_path / "out"
+    first = run_matrix(config, output)
+    (status,) = first.statuses.values()
+    artifact = Path(status.artifact_path)
+    saved = artifact.read_bytes()
+    journal = first.journal_path.read_bytes()
+    (tmp_path / "data.jsonl").write_text('{"prompt":"changed","reference":"toy"}')
+    first.aggregate_path.unlink()
+    first.aggregate_path.mkdir()
+
+    assert run_matrix_main(["--config", str(config), "--output-dir", str(output)]) == 1
+    assert "aggregate.json" in capsys.readouterr().err
+    assert first.journal_path.read_bytes() == journal
+    assert artifact.read_bytes() == saved
+
+    first.aggregate_path.rmdir()
+    recovered = run_matrix(config, output)
+    (cell,) = recovered.aggregate["cells"]
+    assert cell["state"] == "succeeded" and cell["attempt"] == 2
+    assert cell["artifact_checksum"] == sha256_hex(artifact.read_bytes())
+
+
+def test_interrupted_retry_invalidates_aggregate_before_result(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = write_matrix_config(tmp_path, quantization=["fp16"])
+    output = tmp_path / "out"
+    first = run_matrix(config, output)
+    (status,) = first.statuses.values()
+    artifact = Path(status.artifact_path)
+    (tmp_path / "data.jsonl").write_text('{"prompt":"changed","reference":"toy"}')
+    original = Path.unlink
+    aggregate_at_removal = []
+
+    def unlink(path, **kwargs):
+        if path == artifact:
+            aggregate_at_removal.append(first.aggregate_path.exists())
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    crash = CrashPlan(CommitPoint.JOURNAL_WRITE, state=CellState.RUNNING)
+    with pytest.raises(SimulatedInterrupt):
+        run_matrix(config, output, hooks=MatrixHooks(crash=crash))
+    assert aggregate_at_removal == [False]
+    assert not artifact.exists()
+    assert not first.aggregate_path.exists()
+
+    recovered = run_matrix(config, output)
+    cell = json.loads(recovered.aggregate_path.read_bytes())["cells"][0]
+    assert cell["state"] == "succeeded" and cell["attempt"] == 3
+    assert cell["artifact_checksum"] == sha256_hex(artifact.read_bytes())
 
 
 def test_cli_exits_nonzero_when_journal_cells_fail(tmp_path: Path) -> None:

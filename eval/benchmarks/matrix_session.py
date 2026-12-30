@@ -105,7 +105,12 @@ def artifact_is_valid(status: CellStatus, output_dir: Path) -> bool:
     # Only an explicit file can be revalidated without resolving a branch or a fallback.
     if not status.identity.dataset.has_local_input or status.inputs_checksum is None:
         return False
-    if status.inputs_checksum != inputs_checksum(status.identity.dataset):
+    try:
+        current_checksum = inputs_checksum(status.identity.dataset)
+    except OSError:
+        # Let the normal cell attempt record a persistent input error.
+        return False
+    if status.inputs_checksum != current_checksum:
         return False
     path = cell_artifact_path(output_dir, status.identity.cell_id())
     return _matches_result(path, status.artifact_checksum)
@@ -366,6 +371,8 @@ def _run_cell(
     attempt = status.attempt + 1
     artifact = cell_artifact_path(ctx.matrix_dir, cell_id)
     running = transition_record(identity, CellState.RUNNING, attempt, ctx.hooks.clock())
+    # Invalidate the shared report after path validation but before spending an attempt.
+    ctx.aggregate_path.unlink(missing_ok=True)
     ctx.journal.append(running)
     apply_transition(status, running)
     try:

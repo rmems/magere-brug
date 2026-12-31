@@ -56,3 +56,36 @@ def test_arc_loader_preserves_choice_text_and_answer_resolution(
     assert _load_row(tmp_path, {"text": options, **label_fields}, answer_key) == [
         DatasetRecord(prompt="Which planet did the rover visit?", choices=options, answer_index=index)
     ]
+
+
+def test_arc_offline_rejects_old_normalized_cache(tmp_path: Path) -> None:
+    from benchmarks.dataset_mapped_cache import (
+        HubUnavailableError,
+        MappedHfSpec,
+        _persist_mapped_cache,
+        normalized_cache_path,
+        records_from_hf,
+    )
+    from benchmarks.dataset_support import catalog_entry
+    from benchmarks.dataset_types import TaskKind
+
+    entry = catalog_entry("arc_easy")
+    assert entry is not None
+    old = MappedHfSpec(
+        "arc_easy", entry.hf_id, entry.hf_subset, entry.default_split,
+        cache_dir=tmp_path, revision="a" * 40, mapper_version="1",
+        task=TaskKind.MULTIPLE_CHOICE,
+    )
+    old_path = normalized_cache_path(old)
+    _persist_mapped_cache(
+        old_path, [DatasetRecord("Planet?", choices=["M", "a", "r", "s"], answer_index=0)],
+        old, old.revision,
+    )
+    assert records_from_hf(old, lambda row: None, allow_fetch=False)[0][0].choices == ["M", "a", "r", "s"]
+
+    from dataclasses import replace
+
+    current = replace(old, mapper_version=entry.mapper_version)
+    assert entry.mapper_version == "2"
+    with pytest.raises(HubUnavailableError, match="offline cache miss"):
+        records_from_hf(current, lambda row: None, allow_fetch=False)

@@ -67,9 +67,8 @@ def _stamp_transition(status: CellStatus, state: CellState, ts: str | None) -> N
         status.started_at = ts
         status.finished_at = None
         return
-    if state is CellState.PENDING:
-        return
-    status.finished_at = ts
+    if state in {CellState.SUCCEEDED, CellState.FAILED}:
+        status.finished_at = ts
 
 
 def _copy_present(status: CellStatus, record: Mapping[str, Any], field: str) -> None:

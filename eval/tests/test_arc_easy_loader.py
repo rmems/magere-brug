@@ -60,7 +60,6 @@ def test_arc_loader_preserves_choice_text_and_answer_resolution(
 
 def test_arc_offline_rejects_old_normalized_cache(tmp_path: Path) -> None:
     from benchmarks.dataset_mapped_cache import (
-        HubUnavailableError,
         MappedHfSpec,
         _persist_mapped_cache,
         normalized_cache_path,
@@ -74,7 +73,7 @@ def test_arc_offline_rejects_old_normalized_cache(tmp_path: Path) -> None:
     old = MappedHfSpec(
         "arc_easy", entry.hf_id, entry.hf_subset, entry.default_split,
         cache_dir=tmp_path, revision="a" * 40, mapper_version="1",
-        task=TaskKind.MULTIPLE_CHOICE,
+        task=TaskKind.MULTIPLE_CHOICE, mapper_name=entry.name,
     )
     old_path = normalized_cache_path(old)
     _persist_mapped_cache(
@@ -83,9 +82,11 @@ def test_arc_offline_rejects_old_normalized_cache(tmp_path: Path) -> None:
     )
     assert records_from_hf(old, lambda row: None, allow_fetch=False)[0][0].choices == ["M", "a", "r", "s"]
 
-    from dataclasses import replace
-
-    current = replace(old, mapper_version=entry.mapper_version)
-    assert entry.mapper_version == "2"
-    with pytest.raises(HubUnavailableError, match="offline cache miss"):
-        records_from_hf(current, lambda row: None, allow_fetch=False)
+    spec = DatasetSpec(
+        "arc_easy", source="arc_easy", cache_dir=str(tmp_path),
+        revision="a" * 40, cache_mode="offline", min_samples=1,
+    )
+    loaded = ARCEasyLoader().load(spec)
+    assert loaded.metadata["fallback"] is True
+    assert loaded.records
+    assert all(record.choices != ["M", "a", "r", "s"] for record in loaded.records)

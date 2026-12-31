@@ -122,6 +122,7 @@ _register_entry(
         sample_relpath="configs/datasets/arc_easy.sample.jsonl",
         default_split="validation",
         aliases=("arc-easy",),
+        mapper_version="2",
     )
 )
 
